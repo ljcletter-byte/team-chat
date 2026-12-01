@@ -192,6 +192,7 @@
                     <div class="chat-input-area">
                         <label for="chat-image-input" class="icon-btn attach-btn" aria-label="사진 보내기" title="사진 보내기"><i class="fa-regular fa-image"></i></label>
                         <input type="file" id="chat-image-input" accept="image/*" style="display:none;" onchange="sendImageMessage(this)">
+                        <button class="icon-btn" id="send-location-btn" onclick="sendLocationMessage()" aria-label="위치 보내기" title="위치 보내기"><i class="fa-solid fa-location-dot"></i></button>
                         <input type="text" id="chat-input-text" placeholder="메시지 입력" enterkeyhint="send" autocomplete="off" onkeypress="if(event.key === 'Enter') sendTextMessage()">
                         <button class="chat-input-btn" onclick="sendTextMessage()" aria-label="보내기" title="보내기"><i class="fa-solid fa-arrow-up"></i></button>
                     </div>

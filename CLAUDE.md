@@ -20,7 +20,7 @@
 ## 구조
 
 - 순수 HTML/CSS/JS, 빌드 도구 없음.
-- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2300줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
+- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2410줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
   database.rules.json(보안 규칙 — 콘솔에 붙여 넣는 원본), tests/(시험).
 - Firebase 8.10.1(옛 firebase.xxx() 방식, gstatic CDN)의 app·database(Realtime Database)·messaging을 씁니다. 프로젝트 ID my-team-chat-2712e.
 - Firebase 설정값(apiKey 등)은 웹앱용 공개 식별자이며 비밀이 아닙니다. index.html과 firebase-messaging-sw.js에 같은 값이 한 번씩 들어 있어서 바꿀 때는 둘 다 고칩니다.
@@ -38,6 +38,10 @@
   - 메시지: .msg-row(me|other, 같은 분에 연달아 보내면 cont) > .msg-col > .msg-name / .msg-line(.bubble + .msg-meta). 이름·사진은 묶음의 처음에만,
     시간은 끝에만 보입니다. 답장·복사·삭제는 메시지를 길게 누르기(휴대폰)·오른쪽 클릭·⋯(컴퓨터 마우스 올리면)로 여는 시트(openMessageActions, renderedMessages).
   - 글꼴은 Pretendard(jsDelivr CDN), 아이콘은 Font Awesome 6.4(cdnjs). 둘 다 못 불러와도 기본 글꼴로 동작합니다.
+- 위치 보내기(2026-12-02): 입력칸 옆 📍(#send-location-btn) → 확인 → navigator.geolocation 한 번 → 메시지 저장(sendLocationMessage).
+  표시는 renderLocationBubble: 작은 지도(OpenStreetMap 지도 조각 tile.openstreetmap.org, 확대 16, 2x2 이내, 출처 표시) + 카카오맵·구글 지도 링크.
+  위도·경도는 validLatLng로 숫자·범위를 확인하고 아니면 "위치를 표시할 수 없습니다". 실시간 위치 공유는 없음(웹 앱은 화면이 꺼지면 위치 갱신 불가).
+  지도 API 키는 쓰지 않습니다. OSM 지도 조각은 가벼운 사용만 허용되므로 사용량이 많아지면 다른 지도 서비스로 바꿔야 합니다.
 - 그룹: company(회사) / family(가족) / friends(친구) / etc(기타). 사용자의 groupId로 저장하고, 초대 링크로 가입하면 링크에 정해 둔 그룹이 됩니다.
 - 초대 링크는 ?invite=코드로 열면 가입 화면에 코드가 채워집니다(checkInviteUrlParam).
 - 화면에 글자를 넣을 때: HTML 안에는 escapeHtml, onclick="함수(...)" 인자에는 jsArg(값)을 씁니다('${escapeHtml(x)}' 형태 금지 — 따옴표가 풀려 코드가 실행됨).
@@ -84,6 +88,7 @@
   하위: readStatus/{아이디}(마지막으로 읽은 시각), typing/{아이디}, pinnedBy/{아이디}, schedules/{일정ID}(공유 일정).
 - messages/{방ID}/{메시지ID}: senderId(시스템 메시지는 system), senderName, timestamp와 종류별 내용 —
   글은 text, 사진은 type:'image' + imageUrl·content, 파일은 type:'file' + fileName·fileSize·fileData. 답장은 replyTo(id·senderName·text).
+  위치는 type:'location' + lat·lng(소수 6자리)·accuracy(m). lastMessage는 "📍 위치를 보냈습니다."
 - invites/{코드}: code, groupId, createdBy, createdAt, isUsed, usedBy.
 - 사진(2MB 이하)과 파일(5MB 이하)은 별도 저장소(Storage) 없이 base64 글자로 메시지 안에 그대로 들어갑니다(sendImageMessage, sendFileMessage).
   화면에 파일 보내기 버튼(chat-file-input)은 없습니다.
@@ -122,7 +127,7 @@
   공식 에뮬레이터를 받을 수 없었음). new_page(..., rules=True, accounts=...)로 열면 가짜 DB가 규칙대로 읽기·쓰기를 거절합니다(오류 code PERMISSION_DENIED).
   seed()는 실제처럼 모두 정식 계정에 연결된(예전 password 값도 남은) 가짜 데이터, raw_seed()는 연결 전 데이터입니다.
   new_page는 db에서 authUid가 있는 사람마다 가짜 정식 계정(비밀번호 PW)을 자동으로 만듭니다(accounts_for).
-- 알림 권한·서비스 워커 등록·alert/confirm·소리는 시험에서 가짜로 처리합니다. 서비스 워커는 tests/sw_test.js가 node로 따로 시험합니다.
+- 알림 권한·서비스 워커 등록·alert/confirm·소리·위치(navigator.geolocation, window.__geoFail로 실패 재현)는 시험에서 가짜로 처리합니다. 서비스 워커는 tests/sw_test.js가 node로 따로 시험합니다.
 - 시험 데이터는 모두 가짜 이름·가짜 대화로 만듭니다(가짜 메시지 키는 실제 push 키보다 앞서도록 -A로 시작).
 - 고칠 때마다 이 시험을 돌리고, 새로 고친 내용에 맞는 시험을 함께 추가합니다.
 - 시험 브라우저는 바깥 글꼴·아이콘을 막으므로 화면 캡처로 디자인을 볼 때는 npm으로 받은 @fortawesome/fontawesome-free@6.4.0, pretendard@1.3.9를
@@ -143,3 +148,4 @@
 - 2026-12-01 보안 2단계 준비: database.rules.json, 잠긴 DB에서의 가입·로그인 안내·방 나가기(한 번에 쓰기) 수정, 규칙 흉내 검사기와 잠금 시험. 시험 162개.
 - 2026-12-01 사용자가 보안 규칙을 콘솔에 게시, 휴대폰에서 정상 동작 확인.
 - 2026-12-01 보안 3단계: 정식 계정으로만 로그인, 예전 비밀번호 값은 로그인 때 자동 삭제·관리자 일괄 정리, 가입·비밀번호 변경 때 저장 안 함. 시험 159개.
+- 2026-12-02 위치 보내기: 📍 버튼, 확인 후 현재 위치 전송, 작은 지도 + 카카오맵·구글 지도 링크, 권한 거부 안내. 시험 171개.

@@ -78,6 +78,13 @@ try {
     register: () => Promise.resolve(fakeReg), ready: Promise.resolve(fakeReg) } });
 } catch (e) {}
 window.Audio = function () { return { play: () => Promise.resolve(), volume: 1 }; };
+window.__geoFail = 0;
+try {
+  Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+    getCurrentPosition: (ok, fail) => setTimeout(() => window.__geoFail
+      ? fail({ code: window.__geoFail, message: 'fake' })
+      : ok({ coords: { latitude: 37.5665123, longitude: 126.9780456, accuracy: 25 } }), 0) } });
+} catch (e) {}
 try { navigator.clipboard.writeText = () => Promise.resolve(); } catch (e) {}
 """
 
@@ -774,6 +781,50 @@ def main():
         check("연결 안 된 예전 계정: 잠근 뒤엔 로그인 대신 안내", page.is_visible("#login-screen") and any("관리자" in a or "맞지 않" in a for a in alerts), str(alerts))
         page.fill("#login-id", "tester2"); page.fill("#login-pw", "wrongpw"); page.evaluate("handleLogin()"); page.wait_for_timeout(400)
         check("잠근 뒤: 틀린 비밀번호는 '맞지 않습니다' 안내", "맞지 않" in page.evaluate("window.__alerts")[-1], page.evaluate("window.__alerts")[-1])
+        ctx.close()
+
+        print("[11] 위치 보내기")
+        db = seed()
+        db["messages"]["-Room0001"]["-A0090"] = {"senderId": "tester2", "senderName": "가짜아빠", "type": "location",
+            "lat": "\"><img src=x onerror=window.__pwned='loc'>", "lng": "1", "timestamp": NOW - 100}
+        ctx, page = new_page(browser, db)
+        page.set_viewport_size({"width": 390, "height": 800})
+        login(page, "tester1")
+        enter_room(page)
+        page.wait_for_timeout(200)
+        check("이상한 위치 값은 '표시할 수 없음'으로, 코드 실행 없음",
+              "위치를 표시할 수 없습니다" in page.inner_text("#msg--A0090") and page.evaluate("window.__pwned") is None)
+        check("입력칸 옆에 위치 버튼", page.is_visible("#send-location-btn"))
+        page.evaluate("window.confirm = () => false"); page.click("#send-location-btn"); page.wait_for_timeout(300)
+        locs = lambda: [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "location" and m.get("senderId") == "tester1"]
+        check("확인에서 취소하면 보내지 않음", len(locs()) == 0)
+        page.evaluate("window.confirm = () => true; window.__geoFail = 1"); page.click("#send-location-btn"); page.wait_for_timeout(300)
+        check("위치 권한이 꺼져 있으면 켜는 방법 안내, 보내지 않음", "위치 권한" in page.evaluate("window.__alerts")[-1] and len(locs()) == 0)
+        page.evaluate("window.__geoFail = 0"); page.click("#send-location-btn"); page.wait_for_timeout(500)
+        l = locs()
+        check("위치 보내기: 위도·경도·오차 저장", len(l) == 1 and l[0]["lat"] == 37.566512 and l[0]["lng"] == 126.978046 and l[0]["accuracy"] == 25, str(l))
+        check("방 목록 미리보기는 '📍 위치를 보냈습니다.'", page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["lastMessage"] == "📍 위치를 보냈습니다.")
+        card = page.locator("#msg-box .msg-row.me .loc-card").last
+        hrefs = [a.get_attribute("href") for a in card.locator(".loc-actions a").all()]
+        check("위치 카드에 카카오맵·구글 지도 링크", len(hrefs) == 2 and "map.kakao.com/link/map/" in hrefs[0] and "37.566512,126.978046" in hrefs[0]
+              and "google.com/maps/search/?api=1&query=37.566512,126.978046" in hrefs[1], str(hrefs))
+        tiles = [i.get_attribute("src") for i in card.locator(".loc-map img").all()]
+        check("위치 카드에 작은 지도(OpenStreetMap 조각 1~4개)", 1 <= len(tiles) <= 4 and all(t.startswith("https://tile.openstreetmap.org/16/") for t in tiles), str(tiles))
+        check("지도 출처 표시", "OpenStreetMap" in card.inner_text())
+        mid = page.locator("#msg-box .msg-row.me").last.get_attribute("data-msg-id")
+        page.evaluate(f"openMessageActions({json.dumps(mid)})")
+        page.click("#msg-action-sheet .sheet-btn[data-act=reply]")
+        check("위치 메시지에도 답장 가능(미리보기 '📍 위치')", "📍 위치" in page.inner_text("#reply-preview-bar"))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        db, acc = linked_seed()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        page.on("dialog", lambda d: d.accept())
+        login(page, "tester1"); enter_room(page)
+        page.evaluate("window.confirm = () => true"); page.click("#send-location-btn"); page.wait_for_timeout(500)
+        ok = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "location"]
+        check("잠근 뒤에도 위치 보내기 됨", len(ok) == 1 and not page.evaluate("window.__fakeStats.denied"), str(page.evaluate("window.__fakeStats.denied")))
         ctx.close()
 
         # 일반 회원은 관리자 아님

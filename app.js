@@ -983,7 +983,7 @@ function listenMessages(roomId) {
 
                 // 📱 2) 팝업 알림 (PC & 안드로이드 완벽 대응)
         if ('Notification' in window && Notification.permission === 'granted') {
-            const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : '새 메시지가 도착했습니다.'));
+            const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : (msg.type === 'location' ? '📍 위치를 보냈습니다.' : '새 메시지가 도착했습니다.')));
             const title = `${msg.senderName || '새 메시지'}님의 메시지`;
             const options = {
                 body: notifyBody,
@@ -1085,6 +1085,8 @@ function listenMessages(roomId) {
                 contentHtml = imgSrc
                     ? `<img class="msg-image bubble-target" src="${escapeHtml(imgSrc)}" alt="사진" onclick="openImageViewer(this.src)">`
                     : `<div class="bubble deleted"><i class="fa-regular fa-image"></i> 사진을 표시할 수 없습니다.</div>`;
+            } else if (msg.type === 'location') {
+                contentHtml = renderLocationBubble(msg);
             } else if (msg.type === 'file') {
                 const fileHref = safeUrl(msg.fileData, false);
                 const fileLinkHtml = fileHref
@@ -1101,8 +1103,8 @@ function listenMessages(roomId) {
 
             renderedMessages[msgId] = {
                 senderName: msg.senderName || '알 수 없음',
-                text: msg.isDeleted ? '' : (msg.text || msg.content || ''),
-                replyText: msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지'),
+                text: msg.isDeleted ? '' : (msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
+                replyText: msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
                 isMe,
                 isDeleted: !!msg.isDeleted
             };
@@ -1334,6 +1336,106 @@ async function sendTextMessage() {
 
 function triggerImageUpload() {
     document.getElementById('chat-image-input')?.click();
+}
+
+// ==========================================
+// 📍 위치 보내기
+// ==========================================
+function validLatLng(msg) {
+    const lat = Number(msg && msg.lat), lng = Number(msg && msg.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    return { lat, lng };
+}
+
+function locationCopyText(msg) {
+    const p = validLatLng(msg);
+    return p ? `https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(6)},${p.lng.toFixed(6)}` : '';
+}
+
+// 작은 지도: OpenStreetMap 지도 조각(256px) 2x2개 안에서 위치가 가운데 오도록 배치
+function miniMapHtml(lat, lng) {
+    const z = 16, W = 240, H = 140;
+    const n = Math.pow(2, z);
+    const px = (lng + 180) / 360 * n * 256;
+    const latRad = lat * Math.PI / 180;
+    const py = (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n * 256;
+    const left = px - W / 2, top = py - H / 2;
+    let tiles = '';
+    for (let tx = Math.floor(left / 256); tx <= Math.floor((left + W) / 256); tx++) {
+        for (let ty = Math.floor(top / 256); ty <= Math.floor((top + H) / 256); ty++) {
+            if (ty < 0 || ty >= n) continue;
+            const wx = ((tx % n) + n) % n;
+            tiles += `<img src="https://tile.openstreetmap.org/${z}/${wx}/${ty}.png" alt="" loading="lazy" onerror="this.style.visibility='hidden'" style="left:${Math.round(tx * 256 - left)}px; top:${Math.round(ty * 256 - top)}px">`;
+        }
+    }
+    return `<div class="loc-map">${tiles}<i class="fa-solid fa-location-dot loc-pin"></i><span class="loc-credit">© OpenStreetMap</span></div>`;
+}
+
+function renderLocationBubble(msg) {
+    const p = validLatLng(msg);
+    if (!p) return `<div class="bubble deleted"><i class="fa-solid fa-location-dot"></i> 위치를 표시할 수 없습니다.</div>`;
+    const ll = `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+    const kakao = `https://map.kakao.com/link/map/${encodeURIComponent('보낸 위치')},${ll}`;
+    const google = `https://www.google.com/maps/search/?api=1&query=${ll}`;
+    const acc = Number(msg.accuracy);
+    const accText = Number.isFinite(acc) && acc > 0 ? ` · 약 ${acc < 1000 ? Math.round(acc) + 'm' : (acc / 1000).toFixed(1) + 'km'} 오차` : '';
+    return `
+        <div class="bubble bubble-target loc-card">
+            <a href="${escapeHtml(kakao)}" target="_blank" rel="noopener" class="loc-map-link" aria-label="지도에서 보기">${miniMapHtml(p.lat, p.lng)}</a>
+            <div class="loc-info"><i class="fa-solid fa-location-dot"></i><span>보낸 위치${escapeHtml(accText)}</span></div>
+            <div class="loc-actions">
+                <a href="${escapeHtml(kakao)}" target="_blank" rel="noopener">카카오맵</a>
+                <a href="${escapeHtml(google)}" target="_blank" rel="noopener">구글 지도</a>
+            </div>
+        </div>`;
+}
+
+function getCurrentPositionAsync() {
+    return new Promise((resolve, reject) => {
+        if (!('geolocation' in navigator)) return reject({ code: 'unsupported' });
+        navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    });
+}
+
+let sendingLocation = false;
+async function sendLocationMessage() {
+    if (!currentRoomId || !currentUser || sendingLocation) return;
+    if (!confirm("지금 계신 위치를 이 대화방에 보낼까요?")) return;
+    sendingLocation = true;
+    const btn = document.getElementById('send-location-btn');
+    if (btn) btn.classList.add('busy');
+    try {
+        let pos;
+        try {
+            pos = await getCurrentPositionAsync();
+        } catch (e) {
+            if (e && e.code === 1) {
+                return alert("위치 권한이 꺼져 있습니다.\n\niPhone: 설정 → 개인정보 보호 및 보안 → 위치 서비스 → Safari 웹 사이트(또는 이 앱)에서 '앱을 사용하는 동안'으로 바꿔 주세요.\nAndroid: 주소창 왼쪽 자물쇠 → 권한 → 위치 허용.");
+            }
+            if (e && e.code === 'unsupported') return alert("이 기기에서는 위치를 확인할 수 없습니다.");
+            return alert("위치를 찾지 못했습니다. 실내라면 창가나 바깥에서 다시 시도해 주세요.");
+        }
+        const roomId = currentRoomId;
+        const now = Date.now();
+        const payload = {
+            senderId: currentUser.id,
+            senderName: currentUser.name,
+            type: 'location',
+            lat: Math.round(pos.coords.latitude * 1e6) / 1e6,
+            lng: Math.round(pos.coords.longitude * 1e6) / 1e6,
+            accuracy: Math.round(pos.coords.accuracy || 0),
+            timestamp: now
+        };
+        if (!validLatLng(payload)) return alert("위치를 찾지 못했습니다.");
+        await database.ref(`messages/${roomId}`).push(payload);
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: "📍 위치를 보냈습니다.", lastTimestamp: now });
+    } catch (err) {
+        console.error("위치 보내기 실패:", err);
+        alert("위치를 보내지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    } finally {
+        sendingLocation = false;
+        if (btn) btn.classList.remove('busy');
+    }
 }
 
 function sendImageMessage(fileInput) {

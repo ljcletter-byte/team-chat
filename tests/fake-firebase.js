@@ -32,17 +32,49 @@
     }
     return obj;
   }
-  function setAt(parts, value) {
+  // base(데이터 전체)에 값을 넣은 결과를 돌려줍니다(base 자체도 바뀜)
+  function applyAt(base, parts, value) {
     value = prune(clone(value));
-    if (parts.length === 0) { root = value || {}; return; }
-    let cur = root;
+    if (parts.length === 0) return value || {};
+    let cur = base;
     for (let i = 0; i < parts.length - 1; i++) {
       if (cur[parts[i]] === null || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
       cur = cur[parts[i]];
     }
     const last = parts[parts.length - 1];
     if (value === null || value === undefined) delete cur[last]; else cur[last] = value;
-    prune(root);
+    return prune(base);
+  }
+
+  // ---- 보안 규칙 흉내 (window.__FAKE_RULES__ 가 있을 때만) ----
+  const RULES = window.__FAKE_RULES__ || null;
+  let currentAuthUid = () => null; // 아래 가짜 로그인에서 채움
+  const authObj = () => { const uid = currentAuthUid(); return uid ? { uid, token: {} } : null; };
+  stats.denied = [];
+  function permissionError(op, path) {
+    stats.denied.push(op + ':' + path);
+    const e = new Error(`permission_denied at /${path}: Client doesn't have permission to access the desired data.`);
+    e.code = 'PERMISSION_DENIED';
+    return e;
+  }
+  function readAllowed(parts) {
+    return !RULES || window.__RulesEngine.canRead(RULES, root, parts.join('/'), authObj());
+  }
+  // 여러 위치를 한 번에 쓰기: 모두 허용될 때만 반영
+  function commit(op, entries) {
+    const newRoot = clone(root) || {};
+    let next = newRoot;
+    for (const [parts, value] of entries) next = applyAt(next, parts, value);
+    if (RULES) {
+      for (const [parts] of entries) {
+        if (!window.__RulesEngine.canWrite(RULES, root, next, parts.join('/'), authObj())) {
+          return Promise.reject(permissionError(op, parts.join('/')));
+        }
+      }
+    }
+    root = next;
+    for (const [parts] of entries) notify(parts);
+    return Promise.resolve();
   }
 
   let pushCounter = 0;
@@ -92,6 +124,7 @@
         const v = queryValue(l.parts, l.limit);
         const json = JSON.stringify(v);
         if (json === l.last) continue;
+        if (!readAllowed(l.parts)) continue;
         l.last = json;
         countRead(l.parts, 'on-fire');
         try { l.cb(new Snapshot(l.parts[l.parts.length - 1] || null, clone(v))); } catch (e) { console.error(e); }
@@ -105,6 +138,10 @@
   Query.prototype.orderByKey = function () { return this; };
   Query.prototype.once = function (event, cb) {
     countRead(this._parts, 'once');
+    if (!readAllowed(this._parts)) {
+      const err = permissionError('read', this._parts.join('/'));
+      return new Promise((resolve, reject) => setTimeout(() => reject(err), 0));
+    }
     const snap = new Snapshot(this.key, clone(queryValue(this._parts, this._limit)));
     return new Promise((resolve) => setTimeout(() => { if (typeof cb === 'function') cb(snap); resolve(snap); }, 0));
   };
@@ -114,6 +151,7 @@
     stats.listeners = listeners.length;
     setTimeout(() => {
       if (!listeners.includes(l)) return;
+      if (!readAllowed(l.parts)) { permissionError('listen', l.parts.join('/')); return; }
       const v = queryValue(l.parts, l.limit);
       l.last = JSON.stringify(v);
       countRead(l.parts, 'on-first');
@@ -137,16 +175,11 @@
   Reference.prototype.child = function (p) { return new Reference(this._parts.concat(split(p))); };
   Reference.prototype.set = function (value) {
     stats.writes.push({ op: 'set', path: this._parts.join('/') });
-    setAt(this._parts, value); notify(this._parts); return Promise.resolve();
+    return commit('write', [[this._parts, value]]);
   };
   Reference.prototype.update = function (obj) {
     stats.writes.push({ op: 'update', path: this._parts.join('/') });
-    for (const k of Object.keys(obj || {})) {
-      const parts = this._parts.concat(split(k));
-      setAt(parts, obj[k]);
-      notify(parts);
-    }
-    return Promise.resolve();
+    return commit('write', Object.keys(obj || {}).map((k) => [this._parts.concat(split(k)), obj[k]]));
   };
   Reference.prototype.remove = function () { return this.set(null); };
   Reference.prototype.push = function (value) {
@@ -178,6 +211,7 @@
   const Persistence = { LOCAL: 'local', SESSION: 'session', NONE: 'none' };
   let persistence = Persistence.LOCAL;
   let current = null;
+  currentAuthUid = () => (current ? current.uid : null);
   const authListeners = [];
   const authErr = (code) => { const e = new Error(code); e.code = code; return e; };
   function makeUser(email, uid) {

@@ -20,7 +20,8 @@
 ## 구조
 
 - 순수 HTML/CSS/JS, 빌드 도구 없음.
-- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2260줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/, tests/(시험).
+- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2300줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
+  database.rules.json(보안 규칙 — 콘솔에 붙여 넣는 원본), tests/(시험).
 - Firebase 8.10.1(옛 firebase.xxx() 방식, gstatic CDN)의 app·database(Realtime Database)·messaging을 씁니다. 프로젝트 ID my-team-chat-2712e.
 - Firebase 설정값(apiKey 등)은 웹앱용 공개 식별자이며 비밀이 아닙니다. index.html과 firebase-messaging-sw.js에 같은 값이 한 번씩 들어 있어서 바꿀 때는 둘 다 고칩니다.
   푸시용 공개 키(VAPID)는 app.js에 있습니다. 메모·보고에 옮겨 적지 않습니다.
@@ -62,6 +63,14 @@
   Firebase 로그인을 쓰지 않으므로 서버 쪽 규칙(Realtime Database 보안 규칙)이 사용자를 구분해서 지켜 주는 방식이 아닙니다.
   2026-11-25 사용자가 보여 준 실제 규칙: 루트와 admin_meta·users·invites·friends·user_rooms·rooms·kakao_style 모두 ".read": true, ".write": true
   (누구나 전부 읽고 쓰고 지울 수 있음). admin_meta·friends·user_rooms·kakao_style은 지금 코드에서 쓰지 않습니다(예전 버전의 흔적으로 보임, 확인 못 함).
+- 2단계 보안 규칙은 저장소의 database.rules.json 입니다(2026-12-01 작성, 사용자가 콘솔 Realtime Database → 규칙에 붙여 넣어 게시).
+  요지: "회원" = 로그인했고 authUsers/{uid} → users/{아이디}.authUid 가 서로 맞는 사람. 회원만 users·rooms 읽기,
+  messages/{방}은 그 방 사람(members 또는 membersInfo)과 관리자만, 글은 내 아이디(또는 system)로만, 남의 메시지 수정 불가,
+  방 삭제는 만든 사람·관리자, users/{아이디}는 관리자만 쓰고 본인은 password·fcmToken·pushToken만, 초대 코드는 관리자만 만들고
+  invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
+  관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
+  잠근 뒤에는 연결 안 된 계정이 로그인할 수 없고(연결도 불가), 되돌리려면 콘솔에서 예전 규칙(전부 true)으로 다시 게시하면 됩니다.
+  규칙을 바꿀 때는 반드시 tests/의 [10] 시험을 함께 고치고 돌립니다.
 - 그래서 로그인 방식·권한·보안 규칙을 바꾸는 수정은 사용자와 먼저 상의합니다. 바꿀 때는 지금 쓰는 계정과 대화 기록이 그대로 이어지는 방법부터 정합니다.
 
 ## 데이터 (Realtime Database)
@@ -98,7 +107,9 @@
 1. 로그인·권한 구조: 보안 규칙이 전부 열려 있어 누구나 데이터베이스를 읽고 쓸 수 있습니다(가장 급함).
    2026-11-23 공용 가입 코드 제거, 'admin'·경로 글자가 든 아이디 가입 차단. checkIsAdmin의 "아이디에 admin 포함" 조건은 기존 관리자 계정 때문에 남겨 둠.
    2026-11-25 1단계(정식 계정 자동 연결) 배포. 사용자가 콘솔에서 이메일/비밀번호 로그인을 켜야 연결이 시작됩니다.
-   다음: 관리자 화면에서 모두 "연결됨"이 되면 2단계 보안 규칙 초안을 만들어 가짜 데이터로 시험한 뒤 사용자에게 붙여 넣도록 안내.
+   2026-12-01 2단계 준비 완료: database.rules.json 작성, 잠긴 상태에서도 가입·로그인·나가기가 되도록 앱 수정, 시험 통과.
+   사용자에게 "관리자 화면에서 모두 연결됨 확인 → 지금 규칙 복사해 두기 → 붙여 넣고 게시" 안내함. 게시했는지는 확인 못 함.
+   다음: 3단계(users/{아이디}/password 값 삭제, 로그인에서 기존 비밀번호 값 비교 제거).
    비밀번호 값이 공개되어 있었으므로, 같은 비밀번호를 다른 곳에 쓰는 가족은 그쪽 비밀번호를 바꾸도록 안내함.
 
 ## 시험 방법
@@ -109,6 +120,9 @@
 - 가짜 database.ref(...)는 once·on·off·set·update·push·remove·limitToLast를 흉내 내고, 읽기 횟수(__fakeStats)를 셉니다.
 - 가짜 firebase.auth()도 있습니다(계정·로그인 상태를 시험 브라우저 localStorage에 보관, Persistence LOCAL/SESSION/NONE 흉내,
   __FAKE_AUTH_DISABLED__ / __FAKE_AUTH_REQUIRE_RECENT__ 로 오류 상황 재현). 가짜 DB도 새로고침 사이에 이어지도록 localStorage('__fakeDB')에 보관합니다.
+- tests/rules-engine.js: database.rules.json을 흉내 내 검사하는 작은 검사기(공식 에뮬레이터 아님 — 이 환경에서는 storage.googleapis.com이 막혀
+  공식 에뮬레이터를 받을 수 없었음). new_page(..., rules=True, accounts=...)로 열면 가짜 DB가 규칙대로 읽기·쓰기를 거절합니다(오류 code PERMISSION_DENIED).
+  linked_seed()는 모두 정식 계정에 연결된 가짜 데이터를 만듭니다.
 - 알림 권한·서비스 워커 등록·alert/confirm·소리는 시험에서 가짜로 처리합니다. 서비스 워커는 tests/sw_test.js가 node로 따로 시험합니다.
 - 시험 데이터는 모두 가짜 이름·가짜 대화로 만듭니다(가짜 메시지 키는 실제 push 키보다 앞서도록 -A로 시작).
 - 고칠 때마다 이 시험을 돌리고, 새로 고친 내용에 맞는 시험을 함께 추가합니다.
@@ -127,3 +141,4 @@
   (기기에 비밀번호 값 저장 안 함), 관리자 화면에 연결 현황 표시. 시험 78개.
 - 2026-12-01 디자인 전면 개편: 따뜻한 초록 테마, 휴대폰 한 장씩 화면·아래 탭(대화·가족·설정), 설정 화면(글자 크기·화면 밝기·비밀번호·관리자),
   다크 모드, 메시지 묶어 보이기, 길게 눌러 답장·복사·삭제, ⋯ 메뉴, 가족 앱 문구. 시험 104개.
+- 2026-12-01 보안 2단계 준비: database.rules.json, 잠긴 DB에서의 가입·로그인 안내·방 나가기(한 번에 쓰기) 수정, 규칙 흉내 검사기와 잠금 시험. 시험 162개.

@@ -16,7 +16,8 @@ from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
 BASE = "https://app.test/team-chat/"
-FAKE_FB = (TESTS / "fake-firebase.js").read_text(encoding="utf-8")
+FAKE_FB = (TESTS / "rules-engine.js").read_text(encoding="utf-8") + "\n" + (TESTS / "fake-firebase.js").read_text(encoding="utf-8")
+RULES = json.loads((ROOT / "database.rules.json").read_text(encoding="utf-8"))
 PW = "test1234"
 PW_HASH = hashlib.sha256(PW.encode()).hexdigest()
 NOW = int(time.time() * 1000)
@@ -79,10 +80,32 @@ def check(name, ok, detail=""):
     print(("  통과  " if ok else "  실패  ") + name + (f"  ({detail})" if detail and not ok else ""))
 
 
-def new_page(browser, db=None):
+def auth_email(uid_name):
+    return "u" + hashlib.sha256(("wm-id:" + uid_name).encode()).hexdigest()[:40] + "@my-team-chat-2712e.firebaseapp.com"
+
+
+def linked_seed():
+    """모두 정식 계정에 연결된(2단계 이후) 가짜 데이터와 가짜 정식 계정"""
+    db = seed()
+    db["authUsers"] = {}
+    accounts = {}
+    for uid_name, u in db["users"].items():
+        uid = "uid" + uid_name
+        u["authUid"] = uid
+        db["authUsers"][uid] = uid_name
+        accounts[auth_email(uid_name)] = {"uid": uid, "password": "wm1:" + PW}
+    return db, accounts
+
+
+def new_page(browser, db=None, rules=False, accounts=None):
     ctx = browser.new_context(service_workers="block", viewport={"width": 1000, "height": 720})
     db_json = json.dumps(db if db is not None else seed(), ensure_ascii=False)
-    ctx.add_init_script(INIT_SCRIPT + f"\nwindow.__FAKE_DB__ = {db_json};")
+    extra = ""
+    if rules:
+        extra += f"\nwindow.__FAKE_RULES__ = {json.dumps(RULES)};"
+    if accounts:
+        extra += f"\nwindow.__FAKE_AUTH__ = {json.dumps(accounts)};"
+    ctx.add_init_script(INIT_SCRIPT + f"\nwindow.__FAKE_DB__ = {db_json};" + extra)
 
     def handle(route):
         url = route.request.url
@@ -551,6 +574,210 @@ def main():
         login(page, "tester1")
         enter_room(page)
         check("컴퓨터: 목록과 대화가 나란히 보임", page.is_visible("#main-sidebar") and page.is_visible("#msg-box"))
+        ctx.close()
+
+        print("[10] 보안 2단계: 규칙으로 잠근 뒤")
+
+        def rules_db():
+            db, acc = linked_seed()
+            db["rooms"]["-Room0003"] = {
+                "title": "가짜 둘만의 방", "createdBy": "tester1", "creatorName": "가짜엄마", "createdAt": NOW - 9000,
+                "lastMessage": "비밀", "lastTimestamp": NOW - 9000,
+                "members": {"tester1": True, "tester2": True}, "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"},
+                "membersJoinedAt": {"tester1": NOW - 9000, "tester2": NOW - 9000}}
+            db["messages"]["-Room0003"] = {"-A0001": {"senderId": "tester1", "senderName": "가짜엄마", "text": "비밀 이야기", "timestamp": NOW - 9000}}
+            db["users"]["oldie"] = {"id": "oldie", "name": "가짜옛회원", "password": PW_HASH, "role": "member", "groupId": "family", "createdAt": NOW}
+            db["invites"] = {
+                "INV-RULES0001": {"code": "INV-RULES0001", "groupId": "family", "createdBy": "boss", "createdAt": NOW, "isUsed": False},
+                "INV-RULES0002": {"code": "INV-RULES0002", "groupId": "family", "createdBy": "boss", "createdAt": NOW, "isUsed": True, "usedBy": "tester3"}}
+            return db, acc
+
+        TRY = """async (code) => { try { await (new Function('return (async () => {' + code + '})()'))(); return 'ok'; }
+                 catch (e) { return (e && e.code) || String(e); } }"""
+
+        def attempt(page, code):
+            return page.evaluate(TRY, code)
+
+        # --- 가족의 평소 사용 ---
+        db, acc = rules_db()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        page.on("dialog", lambda d: d.accept())
+        login(page, "tester1")
+        check("잠근 뒤: 연결된 회원은 로그인", page.is_visible("#main-layout"))
+        page.wait_for_timeout(300)
+        check("잠근 뒤: 방 목록 보임", page.locator("#room-item--Room0001").count() == 1 and page.locator("#room-item--Room0003").count() == 1)
+        enter_room(page)
+        check("잠근 뒤: 메시지 보임", "안녕" in page.inner_text("#msg-box"))
+        send(page, "잠근 뒤 보낸 메시지")
+        check("잠근 뒤: 메시지 보내기", "잠근 뒤 보낸 메시지" in page.inner_text("#msg-box")
+              and page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["lastMessage"] == "잠근 뒤 보낸 메시지")
+        page.dispatch_event("#msg--A0002 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=reply]")
+        send(page, "잠근 뒤 답장")
+        msgs = page.evaluate("__fakeDump()")["messages"]["-Room0001"]
+        mine = [k for k, m in msgs.items() if m.get("text") == "잠근 뒤 보낸 메시지"][0]
+        check("잠근 뒤: 답장", any(m.get("replyTo", {}).get("id") == "-A0002" for m in msgs.values()))
+        page.evaluate("window.confirm = () => true")
+        page.dispatch_event(f"#msg-{mine} .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=delete]")
+        page.wait_for_timeout(300)
+        check("잠근 뒤: 내 메시지 삭제", page.evaluate("__fakeDump()")["messages"]["-Room0001"][mine].get("isDeleted") is True)
+        page.click("#chat-header-actions button[aria-label='일정']")
+        page.fill("#sched-title", "가짜 생일 저녁"); page.fill("#sched-date", "2026-12-24")
+        page.evaluate("addSharedSchedule()"); page.wait_for_timeout(300)
+        sch = page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("schedules", {})
+        check("잠근 뒤: 일정 등록", any(v.get("title") == "가짜 생일 저녁" for v in sch.values()))
+        page.evaluate("backToRoomList()"); page.wait_for_timeout(200)
+        page.locator("#room-item--Room0001 .pin-btn").click(); page.wait_for_timeout(300)
+        check("잠근 뒤: 방 고정", page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("pinnedBy", {}).get("tester1") is True)
+        # 새 방 만들기 + 초대
+        page.evaluate("toggleCreateRoomModal()"); page.wait_for_timeout(300)
+        page.fill("#new-room-title", "가짜 새 방")
+        page.locator("#create-room-friends-list label", has_text="가짜아빠").locator("input").check()
+        page.evaluate("createRoomWithFriends()"); page.wait_for_timeout(500)
+        rooms = page.evaluate("__fakeDump()")["rooms"]
+        new_id = [k for k, r in rooms.items() if r.get("title") == "가짜 새 방"]
+        check("잠근 뒤: 새 대화방 만들기", len(new_id) == 1 and bool(page.evaluate("__fakeDump()")["messages"].get(new_id[0])))
+        if new_id:
+            page.click(f"#room-item-{new_id[0]}"); page.wait_for_timeout(400)
+            page.evaluate("toggleInviteMemberModal()"); page.wait_for_timeout(300)
+            page.locator("#invite-friends-list label", has_text="가짜동생").locator("input").check()
+            page.evaluate("inviteSelectedFriends()"); page.wait_for_timeout(400)
+            check("잠근 뒤: 대화상대 초대", page.evaluate("__fakeDump()")["rooms"][new_id[0]]["members"].get("tester3") is True)
+            page.evaluate("deleteChatRoom()"); page.wait_for_timeout(400)
+            d = page.evaluate("__fakeDump()")
+            check("잠근 뒤: 내가 만든 방 삭제", new_id[0] not in d["rooms"] and new_id[0] not in d["messages"])
+        # 1:1 대화
+        page.evaluate("switchSidebarTab('friends')"); page.wait_for_timeout(300)
+        page.locator("#friends-list .person-item", has_text="가짜동생").locator("button").click(); page.wait_for_timeout(500)
+        check("잠근 뒤: 1:1 대화 시작", page.inner_text("#chat-room-title") == "가짜동생")
+        # 방 나가기
+        page.evaluate("backToRoomList(); switchSidebarTab('chats')"); page.wait_for_timeout(300)
+        enter_room(page, "-Room0001")
+        page.evaluate("leaveChatRoom()"); page.wait_for_timeout(500)
+        r1 = page.evaluate("__fakeDump()")["rooms"]["-Room0001"]
+        check("잠근 뒤: 방 나가기", "tester1" not in r1.get("members", {}) and "tester1" not in r1.get("membersInfo", {}))
+        # 비밀번호 변경
+        page.evaluate("toggleChangePwModal()")
+        page.fill("#new-password-input", "newpass99"); page.fill("#new-password-confirm", "newpass99")
+        page.evaluate("handleChangePassword()"); page.wait_for_timeout(300)
+        check("잠근 뒤: 비밀번호 변경", page.evaluate("__fakeDump()")["users"]["tester1"]["password"] == hashlib.sha256(b"newpass99").hexdigest())
+        denied = [x for x in page.evaluate("window.__fakeStats.denied") if not x.endswith("/typing/tester1")]
+        check("평소 사용 중 거절된 읽기·쓰기 없음", not denied, str(denied))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        # --- 관리자 ---
+        db, acc = rules_db()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        page.on("dialog", lambda d: d.accept())
+        login(page, "boss")
+        page.wait_for_timeout(300)
+        check("잠근 뒤 관리자: 모든 방 보임", page.locator("#room-item--Room0003").count() == 1)
+        enter_room(page, "-Room0003")
+        check("잠근 뒤 관리자: 참여하지 않은 방도 볼 수 있음", "비밀 이야기" in page.inner_text("#msg-box"))
+        page.evaluate("backToRoomList()")
+        page.evaluate("toggleAdminModal()"); page.wait_for_timeout(300)
+        page.evaluate("changeUserGroup('tester3', 'friends')"); page.wait_for_timeout(300)
+        check("잠근 뒤 관리자: 회원 그룹 변경", page.evaluate("__fakeDump()")["users"]["tester3"]["groupId"] == "friends")
+        page.evaluate("generateInviteLink()"); page.wait_for_timeout(300)
+        check("잠근 뒤 관리자: 초대 링크 만들기", len(page.evaluate("__fakeDump()")["invites"]) == 3)
+        page.evaluate("window.confirm = () => true; adminKickUser('oldie', '가짜옛회원')"); page.wait_for_timeout(300)
+        check("잠근 뒤 관리자: 강퇴", "oldie" not in page.evaluate("__fakeDump()")["users"])
+        page.evaluate("adminDeleteRoom('-Room0003', '가짜 둘만의 방')"); page.wait_for_timeout(300)
+        check("잠근 뒤 관리자: 방 폐쇄", "-Room0003" not in page.evaluate("__fakeDump()")["rooms"])
+        check("관리자 작업 중 거절 없음", not page.evaluate("window.__fakeStats.denied"), str(page.evaluate("window.__fakeStats.denied")))
+        ctx.close()
+
+        # --- 잠근 뒤 새 가입 ---
+        db, acc = rules_db()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        page.goto(BASE + "?invite=INV-RULES0001"); page.wait_for_timeout(300)
+        page.fill("#reg-id", "가짜사촌"); page.fill("#reg-pw", "abcd"); page.fill("#reg-name", "가짜사촌")
+        page.evaluate("handleRegisterWithCode()"); page.wait_for_timeout(500)
+        d = page.evaluate("__fakeDump()")
+        nu = d["users"].get("가짜사촌", {})
+        check("잠근 뒤: 초대 링크로 가입", bool(nu.get("authUid")) and nu.get("groupId") == "family" and d["invites"]["INV-RULES0001"]["isUsed"] is True, str(nu))
+        page.evaluate("switchScreen('login-screen')")
+        page.fill("#login-id", "가짜사촌"); page.fill("#login-pw", "abcd"); page.evaluate("handleLogin()"); page.wait_for_timeout(500)
+        check("잠근 뒤: 새 가입자 로그인", page.is_visible("#main-layout"))
+        page.evaluate("window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
+        page.evaluate("switchScreen('register-screen')")
+        page.fill("#reg-id", "가짜사촌2"); page.fill("#reg-pw", "abcd"); page.fill("#reg-name", "가짜사촌2"); page.fill("#reg-invite-code", "INV-RULES0001")
+        page.evaluate("handleRegisterWithCode()"); page.wait_for_timeout(400)
+        check("잠근 뒤: 이미 쓴 초대 코드로는 가입 안 됨", "가짜사촌2" not in page.evaluate("__fakeDump()")["users"])
+        # 가입 중간에 멈춘 경우(정식 계정만 만들어짐) 다시 가입하면 이어서 됨
+        page.evaluate("authEmailFor('가짜조카').then(e => firebase.auth().createUserWithEmailAndPassword(e, 'wm1:abcd')).then(() => firebase.auth().signOut())")
+        page.wait_for_timeout(200)
+        db2 = page.evaluate("__fakeDump()")
+        page.evaluate("""database.ref('invites/INV-RULES0009').once('value')""")
+        page.evaluate("switchScreen('register-screen')")
+        # 관리자 없이 새 초대 코드를 만들 수 없으므로, 남은 초대 코드가 없음 → 첫 번째 시도는 실패해야 정상
+        page.fill("#reg-id", "가짜조카"); page.fill("#reg-pw", "abcd"); page.fill("#reg-name", "가짜조카"); page.fill("#reg-invite-code", "INV-RULES0001")
+        page.evaluate("handleRegisterWithCode()"); page.wait_for_timeout(300)
+        check("잠근 뒤: 초대 코드가 없으면 정식 계정만 남아도 가입 안 됨", "가짜조카" not in page.evaluate("__fakeDump()")["users"])
+        ctx.close()
+
+        # --- 막혀야 하는 시도들 ---
+        db, acc = rules_db()
+        db["invites"]["INV-RULES0003"] = {"code": "INV-RULES0003", "groupId": "family", "createdBy": "boss", "createdAt": NOW, "isUsed": False}
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        page.goto(BASE); page.wait_for_timeout(300)
+        check("로그인 안 한 사람: 회원 목록 못 읽음", attempt(page, "await database.ref('users').once('value')") == "PERMISSION_DENIED")
+        check("로그인 안 한 사람: 대화 못 읽음", attempt(page, "await database.ref('messages/-Room0001').once('value')") == "PERMISSION_DENIED")
+        check("로그인 안 한 사람: 방 목록 못 읽음", attempt(page, "await database.ref('rooms').once('value')") == "PERMISSION_DENIED")
+        check("로그인 안 한 사람: 아무것도 못 씀", attempt(page, "await database.ref('rooms/-Room0001/title').set('x')") == "PERMISSION_DENIED")
+        check("로그인 안 한 사람: 예전 노드(kakao_style 등)도 못 씀", attempt(page, "await database.ref('kakao_style/x').set(1)") == "PERMISSION_DENIED")
+        # 아무나 만든 정식 계정(가족 아님)
+        attempt(page, "await firebase.auth().createUserWithEmailAndPassword('stranger@example.com', 'wm1:zzzzzz')")
+        check("모르는 정식 계정: 회원 목록 못 읽음", attempt(page, "await database.ref('users').once('value')") == "PERMISSION_DENIED")
+        check("모르는 정식 계정: 대화 못 읽음", attempt(page, "await database.ref('messages/-Room0001').once('value')") == "PERMISSION_DENIED")
+        check("모르는 정식 계정: 남의 아이디에 연결 못 함", attempt(page, "await database.ref('authUsers/' + firebase.auth().currentUser.uid).set('tester1')") == "PERMISSION_DENIED")
+        check("모르는 정식 계정: 초대 코드 없이 회원 등록 못 함", attempt(page, """const u = firebase.auth().currentUser.uid;
+              await database.ref().update({ ['users/nobody']: {id:'nobody', name:'x', role:'member', groupId:'family', authUid:u, inviteCode:'INV-NONE'}, ['authUsers/' + u]: 'nobody' })""") == "PERMISSION_DENIED")
+        check("모르는 정식 계정: 'admin' 아이디로 등록 못 함", attempt(page, """const u = firebase.auth().currentUser.uid;
+              await database.ref().update({ ['users/xadmin']: {id:'xadmin', name:'x', role:'member', groupId:'family', authUid:u, inviteCode:'INV-RULES0003'},
+                ['authUsers/' + u]: 'xadmin', ['invites/INV-RULES0003/isUsed']: true, ['invites/INV-RULES0003/usedBy']: 'xadmin' })""") == "PERMISSION_DENIED")
+        check("모르는 정식 계정: 관리자 역할로 등록 못 함", attempt(page, """const u = firebase.auth().currentUser.uid;
+              await database.ref().update({ ['users/sneaky']: {id:'sneaky', name:'x', role:'admin', groupId:'family', authUid:u, inviteCode:'INV-RULES0003'},
+                ['authUsers/' + u]: 'sneaky', ['invites/INV-RULES0003/isUsed']: true, ['invites/INV-RULES0003/usedBy']: 'sneaky' })""") == "PERMISSION_DENIED")
+        check("모르는 정식 계정: 다른 그룹으로 등록 못 함", attempt(page, """const u = firebase.auth().currentUser.uid;
+              await database.ref().update({ ['users/sneaky']: {id:'sneaky', name:'x', role:'member', groupId:'company', authUid:u, inviteCode:'INV-RULES0003'},
+                ['authUsers/' + u]: 'sneaky', ['invites/INV-RULES0003/isUsed']: true, ['invites/INV-RULES0003/usedBy']: 'sneaky' })""") == "PERMISSION_DENIED")
+        check("모르는 정식 계정: 기존 회원 덮어쓰기 못 함", attempt(page, """const u = firebase.auth().currentUser.uid;
+              await database.ref().update({ ['users/tester2']: {id:'tester2', name:'x', role:'member', groupId:'family', authUid:u, inviteCode:'INV-RULES0003'},
+                ['authUsers/' + u]: 'tester2', ['invites/INV-RULES0003/isUsed']: true, ['invites/INV-RULES0003/usedBy']: 'tester2' })""") == "PERMISSION_DENIED")
+        check("모르는 정식 계정: 초대 코드로는 정상 등록됨(대조 시험)", attempt(page, """const u = firebase.auth().currentUser.uid;
+              await database.ref().update({ ['users/okay']: {id:'okay', name:'x', role:'member', groupId:'family', authUid:u, inviteCode:'INV-RULES0003', createdAt: 1},
+                ['authUsers/' + u]: 'okay', ['invites/INV-RULES0003/isUsed']: true, ['invites/INV-RULES0003/usedBy']: 'okay' })""") == "ok")
+        attempt(page, "await firebase.auth().signOut()")
+        # 가족이지만 남의 것은 못 건드림 (tester3로 로그인)
+        login(page, "tester3")
+        check("가족: 스스로 관리자가 되지 못함", attempt(page, "await database.ref('users/tester3/role').set('admin')") == "PERMISSION_DENIED")
+        check("가족: 남의 비밀번호를 못 바꿈", attempt(page, "await database.ref('users/tester2/password').set('x')") == "PERMISSION_DENIED")
+        check("가족: 남의 그룹을 못 바꿈", attempt(page, "await database.ref('users/tester2/groupId').set('etc')") == "PERMISSION_DENIED")
+        check("가족: 남을 강퇴 못 함", attempt(page, "await database.ref('users/tester2').remove()") == "PERMISSION_DENIED")
+        check("가족: 참여하지 않은 방의 대화는 못 읽음", attempt(page, "await database.ref('messages/-Room0003').once('value')") == "PERMISSION_DENIED")
+        check("가족: 참여하지 않은 방에 글을 못 씀", attempt(page, "await database.ref('messages/-Room0003').push({senderId:'tester3', text:'x', timestamp:1})") == "PERMISSION_DENIED")
+        check("가족: 참여하지 않은 방을 못 바꿈", attempt(page, "await database.ref('rooms/-Room0003/title').set('x')") == "PERMISSION_DENIED")
+        check("가족: 남의 이름으로 글을 못 씀", attempt(page, "await database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'가짜', timestamp:1})") == "PERMISSION_DENIED")
+        check("가족: 남의 메시지를 못 고침", attempt(page, "await database.ref('messages/-Room0001/-A0002').update({text:'바꿈'})") == "PERMISSION_DENIED")
+        check("가족: 방 대화를 통째로 못 지움(만든 사람 아님)", attempt(page, "await database.ref('messages/-Room0001').remove()") == "PERMISSION_DENIED")
+        check("가족: 남이 만든 방을 못 지움", attempt(page, "await database.ref('rooms/-Room0001').remove()") == "PERMISSION_DENIED")
+        check("가족: 초대 코드를 못 만듦", attempt(page, "await database.ref('invites/INV-MINE').set({code:'INV-MINE', groupId:'family', isUsed:false})") == "PERMISSION_DENIED")
+        check("가족: 초대 코드 목록을 못 봄", attempt(page, "await database.ref('invites').once('value')") == "PERMISSION_DENIED")
+        check("가족: 연결 목록(authUsers) 전체를 못 봄", attempt(page, "await database.ref('authUsers').once('value')") == "PERMISSION_DENIED")
+        check("가족: 내 방에는 글을 씀(대조 시험)", attempt(page, "await database.ref('messages/-Room0001').push({senderId:'tester3', senderName:'가짜동생', text:'됨', timestamp:1})") == "ok")
+        ctx.close()
+
+        # 아직 연결 안 된 예전 계정은 잠근 뒤 로그인 못 함 (안내 문구)
+        db, acc = rules_db()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login_ok = True
+        page.goto(BASE); page.wait_for_timeout(300)
+        page.fill("#login-id", "oldie"); page.fill("#login-pw", PW); page.evaluate("handleLogin()"); page.wait_for_timeout(500)
+        alerts = page.evaluate("window.__alerts")
+        check("연결 안 된 예전 계정: 잠근 뒤엔 로그인 대신 안내", page.is_visible("#login-screen") and any("관리자" in a or "맞지 않" in a for a in alerts), str(alerts))
+        page.fill("#login-id", "tester2"); page.fill("#login-pw", "wrongpw"); page.evaluate("handleLogin()"); page.wait_for_timeout(400)
+        check("잠근 뒤: 틀린 비밀번호는 '맞지 않습니다' 안내", "맞지 않" in page.evaluate("window.__alerts")[-1], page.evaluate("window.__alerts")[-1])
         ctx.close()
 
         # 일반 회원은 관리자 아님

@@ -207,11 +207,9 @@ function initTypingIndicatorBar() {
 function setTypingStatus(isTyping) {
     if (!currentRoomId || !currentUser) return;
     const typingRef = database.ref(`rooms/${currentRoomId}/typing/${currentUser.id}`);
-    if (isTyping) {
-        typingRef.set(currentUser.name);
-    } else {
-        typingRef.remove();
-    }
+    // 방을 나간 직후 등에는 쓰기가 거절될 수 있으므로 오류는 무시
+    const done = isTyping ? typingRef.set(currentUser.name) : typingRef.remove();
+    if (done && done.catch) done.catch(() => {});
 }
 
 function handleTyping() {
@@ -429,8 +427,20 @@ async function handleLogin() {
         // 1) 정식 계정으로 먼저 로그인 시도
         let authUid = await trySignInAuth(id, pw, remember);
 
-        // 2) 회원 정보 읽기
-        const snapshot = await database.ref('users/' + id).once('value');
+        // 2) 회원 정보 읽기 (보안 규칙이 잠긴 뒤에는 연결된 정식 계정으로 로그인해야 읽을 수 있음)
+        let snapshot;
+        try {
+            snapshot = await database.ref('users/' + id).once('value');
+        } catch (e) {
+            if (e && e.code === 'PERMISSION_DENIED') {
+                if (authUid) {
+                    await signOutAuth();
+                    return alert('이 계정은 아직 보안 연결이 되지 않았습니다. 관리자에게 문의해 주세요.');
+                }
+                return alert('아이디 또는 비밀번호가 맞지 않습니다.');
+            }
+            throw e;
+        }
         if (!snapshot.exists()) {
             if (authUid) await signOutAuth();
             return alert('존재하지 않는 아이디입니다.');
@@ -625,18 +635,35 @@ async function handleRegisterWithCode() {
     if (!isSafeKey(inviteCode)) return alert('유효하지 않거나 이미 사용된 초대 코드입니다.');
 
     try {
-        const userRef = database.ref('users/' + id);
-        const userSnap = await userRef.once('value');
-        if (userSnap.exists()) return alert('이미 존재하는 아이디입니다.');
+        // 이미 있는 아이디인지 확인 (보안 규칙이 잠긴 뒤에는 읽을 수 없으므로, 그때는 저장 단계에서 규칙이 막아 줌)
+        try {
+            const userSnap = await database.ref('users/' + id).once('value');
+            if (userSnap.exists()) return alert('이미 존재하는 아이디입니다.');
+        } catch (e) {
+            if (!e || e.code !== 'PERMISSION_DENIED') throw e;
+        }
 
         const inviteSnap = await database.ref(`invites/${inviteCode}`).once('value');
         if (!inviteSnap.exists() || inviteSnap.val().isUsed) return alert('유효하지 않거나 이미 사용된 초대 코드입니다.');
         const assignedGroup = inviteSnap.val().groupId || 'etc';
 
         // 정식 계정 만들기 (1단계: 정식 로그인이 꺼져 있으면 기존 방식으로만 가입)
-        const created = await tryCreateAuth(id, pw, false);
+        let created = await tryCreateAuth(id, pw, false);
         if (created.error === 'auth/email-already-in-use') {
-            return alert('이미 사용된 적이 있는 아이디입니다. 다른 아이디를 써 주세요.');
+            // 앞서 가입하다 중간에 멈춘 경우: 같은 비밀번호로 들어가지고, 아직 아무 아이디에도 연결 안 된 계정이면 이어서 씀
+            const uid = await trySignInAuth(id, pw, false);
+            let reusable = false;
+            if (uid) {
+                try {
+                    const linked = await database.ref(`authUsers/${uid}`).once('value');
+                    reusable = !linked.exists();
+                } catch (e) { reusable = false; }
+            }
+            if (!reusable) {
+                await signOutAuth();
+                return alert('이미 사용 중인 아이디입니다. 다른 아이디를 써 주세요.');
+            }
+            created = { uid };
         }
         if (created.error) console.warn('정식 계정 만들기 보류:', created.error);
 
@@ -658,7 +685,15 @@ async function handleRegisterWithCode() {
             [`invites/${inviteCode}/usedBy`]: id
         };
         if (created.uid) updates[`authUsers/${created.uid}`] = id;
-        await database.ref().update(updates);
+        try {
+            await database.ref().update(updates);
+        } catch (e) {
+            await signOutAuth();
+            if (e && e.code === 'PERMISSION_DENIED') {
+                return alert('가입할 수 없습니다. 이미 있는 아이디이거나 초대 코드를 쓸 수 없는 상태입니다.');
+            }
+            throw e;
+        }
 
         await signOutAuth(); // 가입 후에는 로그인 화면에서 다시 로그인
         alert('회원가입이 완료되었습니다! 로그인해 주세요.');
@@ -1272,9 +1307,12 @@ async function leaveChatRoom() {
         });
 
         // 🛠️ [수정] 대화방 퇴장 시 멤버 정보 및 입장 시각 정보 제거
-        await database.ref(`rooms/${roomId}/members/${currentUser.id}`).remove();
-        await database.ref(`rooms/${roomId}/membersInfo/${currentUser.id}`).remove();
-        await database.ref(`rooms/${roomId}/membersJoinedAt/${currentUser.id}`).remove();
+        await database.ref(`rooms/${roomId}`).update({
+            [`members/${currentUser.id}`]: null,
+            [`membersInfo/${currentUser.id}`]: null,
+            [`membersJoinedAt/${currentUser.id}`]: null,
+            [`typing/${currentUser.id}`]: null
+        });
 
         database.ref(`messages/${roomId}`).off();
         if (typingListener) database.ref(`rooms/${roomId}/typing`).off('value', typingListener);

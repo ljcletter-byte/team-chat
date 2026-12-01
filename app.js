@@ -72,10 +72,10 @@ function safeUrl(url, imageOnly) {
 }
 
 function getUserAvatarColor(userId) {
-    if (!userId) return '#4299E1';
+    if (!userId) return '#2E7D57';
     const colors = [
-        '#4299E1', '#48BB78', '#ED8936', '#9F7AEA', '#ED64A6', 
-        '#38B2AC', '#667EEA', '#F6AD55', '#FC8181', '#68D391'
+        '#2E7D57', '#C0713A', '#5B6CC4', '#B5577E', '#2C8585',
+        '#8A6BBE', '#C25B4E', '#4F7FA8', '#6F8A35', '#A0773C'
     ];
     let hash = 0;
     for (let i = 0; i < userId.length; i++) {
@@ -129,12 +129,17 @@ async function updateLastReadTimestamp(roomId) {
     }
 }
 
-// 📱 스마트폰(모바일) 전용: 대화방 목록으로 돌아가기
+// 📱 대화방 목록으로 돌아가기 (휴대폰에서는 목록 화면으로 전환)
 function backToRoomList() {
+    if (currentRoomId) {
+        setTypingStatus(false);
+        database.ref(`messages/${currentRoomId}`).off();
+        if (typingListener) database.ref(`rooms/${currentRoomId}/typing`).off('value', typingListener);
+    }
     currentRoomId = null;
-    
-    const sidebar = document.querySelector('.sidebar') || document.querySelector('.sidebar-panel') || document.getElementById('panel-chats')?.parentElement;
-    if (sidebar) sidebar.style.display = 'flex';
+    closeChatMenu();
+
+    document.getElementById('main-layout')?.classList.remove('in-room');
 
     const activeView = document.getElementById('active-chat-view');
     if (activeView) activeView.style.display = 'none';
@@ -145,27 +150,22 @@ function backToRoomList() {
     document.querySelectorAll('.chat-room-item').forEach(item => item.classList.remove('active-room'));
 }
 
-// 📩 답장 미리보기 바
+// 📩 답장 미리보기 바 (입력창 바로 위)
 function initReplyPreviewBar() {
     if (document.getElementById('reply-preview-bar')) return;
-    
     const inputEl = document.getElementById('chat-input-text');
-    if (!inputEl) return;
-
-    const container = inputEl.parentElement;
-    if (container) {
-        const bar = document.createElement('div');
-        bar.id = 'reply-preview-bar';
-        bar.style = "display:none; justify-content:space-between; align-items:center; background:#EDF2F7; padding:6px 12px; font-size:12px; border-radius:6px; margin-bottom:6px; color:#4A5568;";
-        bar.innerHTML = `
-            <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:85%;">
-                <span style="font-weight:bold; color:#3182CE;">↪ 답장: </span>
-                <span id="reply-preview-text"></span>
-            </div>
-            <button onclick="cancelReply()" style="background:none; border:none; color:#E53E3E; cursor:pointer; font-weight:bold; padding:0 4px;">✕</button>
-        `;
-        container.insertBefore(bar, inputEl);
-    }
+    const container = inputEl ? inputEl.parentElement : null;
+    if (!container) return;
+    const bar = document.createElement('div');
+    bar.id = 'reply-preview-bar';
+    bar.className = 'reply-bar';
+    bar.style.display = 'none';
+    bar.innerHTML = `
+        <i class="fa-solid fa-reply"></i>
+        <div class="reply-bar-text"><b>답장</b> <span id="reply-preview-text"></span></div>
+        <button class="icon-btn" onclick="cancelReply()" aria-label="답장 취소"><i class="fa-solid fa-xmark"></i></button>
+    `;
+    container.insertBefore(bar, container.firstChild);
 }
 
 function setReplyTarget(msgId, senderName, text) {
@@ -175,7 +175,7 @@ function setReplyTarget(msgId, senderName, text) {
     const previewBar = document.getElementById('reply-preview-bar');
     const previewText = document.getElementById('reply-preview-text');
     if (previewBar && previewText) {
-        previewText.innerText = `${senderName} - "${text}"`;
+        previewText.innerText = `${senderName}: ${text}`;
         previewBar.style.display = 'flex';
     }
     document.getElementById('chat-input-text')?.focus();
@@ -198,7 +198,8 @@ function initTypingIndicatorBar() {
     if (inputContainer && inputContainer.parentElement) {
         const bar = document.createElement('div');
         bar.id = 'typing-indicator-bar';
-        bar.style = "display:none; font-size:11px; color:#4A5568; padding:4px 12px; font-style:italic; background:#EDF2F7; border-radius:6px; margin-bottom:6px; transition: all 0.2s ease;";
+        bar.className = 'typing-bar';
+        bar.style.display = 'none';
         inputContainer.parentElement.insertBefore(bar, inputContainer);
     }
 }
@@ -245,8 +246,8 @@ function listenTypingStatus(roomId) {
 
         if (typers.length > 0) {
             const text = typers.length === 1 
-                ? `💬 ${typers[0]}님이 입력 중입니다...` 
-                : `💬 ${typers.join(', ')}님이 입력 중입니다...`;
+                ? `${typers[0]}님이 입력하고 있어요…`
+                : `${typers.join(', ')}님이 입력하고 있어요…`;
             typingBar.innerText = text;
             typingBar.style.display = 'block';
         } else {
@@ -266,16 +267,83 @@ function switchSidebarTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.remove('active'));
 
-    if (tabName === 'chats') {
-        document.getElementById('tab-btn-chats')?.classList.add('active');
-        document.getElementById('panel-chats')?.classList.add('active');
-        loadChatRooms();
-    } else {
-        document.getElementById('tab-btn-friends')?.classList.add('active');
-        document.getElementById('panel-friends')?.classList.add('active');
-        loadFriendsList();
-    }
+    const titles = { chats: '대화', friends: '가족', settings: '설정' };
+    const name = titles[tabName] ? tabName : 'chats';
+    document.getElementById(`tab-btn-${name}`)?.classList.add('active');
+    document.getElementById(`panel-${name}`)?.classList.add('active');
+    const titleEl = document.getElementById('side-title');
+    if (titleEl) titleEl.innerText = titles[name];
+    const newRoomBtn = document.getElementById('new-room-btn');
+    if (newRoomBtn) newRoomBtn.style.visibility = name === 'chats' ? 'visible' : 'hidden';
+
+    if (name === 'chats') loadChatRooms();
+    else if (name === 'friends') loadFriendsList();
+    else updateSettingsPanel();
 }
+
+// ==========================================
+// ⚙️ 설정: 내 정보·글자 크기·화면 밝기
+// ==========================================
+function updateSettingsPanel() {
+    if (!currentUser) return;
+    const nameEl = document.getElementById('settings-name');
+    const idEl = document.getElementById('settings-id');
+    const avatarEl = document.getElementById('settings-avatar');
+    if (nameEl) nameEl.innerText = currentUser.name || '';
+    if (idEl) idEl.innerText = '@' + currentUser.id;
+    if (avatarEl) {
+        avatarEl.innerText = (currentUser.name || '?').charAt(0);
+        avatarEl.style.background = getUserAvatarColor(currentUser.id);
+    }
+    const adminRow = document.getElementById('settings-admin-row');
+    if (adminRow) adminRow.style.display = checkIsAdmin(currentUser) ? 'flex' : 'none';
+    syncDisplayControls();
+}
+
+function syncDisplayControls() {
+    let font = 'normal', theme = 'auto';
+    try {
+        font = localStorage.getItem('wm.fontSize') === 'large' ? 'large' : 'normal';
+        const t = localStorage.getItem('wm.theme');
+        theme = (t === 'light' || t === 'dark') ? t : 'auto';
+    } catch (e) {}
+    document.querySelectorAll('#font-size-control .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.font === font));
+    document.querySelectorAll('#theme-control .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.theme === theme));
+}
+
+function setFontSize(size) {
+    const large = size === 'large';
+    if (large) document.documentElement.setAttribute('data-font', 'large');
+    else document.documentElement.removeAttribute('data-font');
+    try { localStorage.setItem('wm.fontSize', large ? 'large' : 'normal'); } catch (e) {}
+    syncDisplayControls();
+}
+
+function setTheme(theme) {
+    if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+    else document.documentElement.removeAttribute('data-theme');
+    try { localStorage.setItem('wm.theme', theme === 'light' || theme === 'dark' ? theme : 'auto'); } catch (e) {}
+    syncDisplayControls();
+}
+
+// ==========================================
+// ⋯ 대화방 메뉴 (초대·나가기·삭제)
+// ==========================================
+function toggleChatMenu(event) {
+    if (event) event.stopPropagation();
+    const menu = document.getElementById('chat-menu');
+    if (!menu) return;
+    menu.classList.toggle('hidden');
+}
+
+function closeChatMenu() {
+    document.getElementById('chat-menu')?.classList.add('hidden');
+}
+
+document.addEventListener('click', (e) => {
+    const menu = document.getElementById('chat-menu');
+    if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target)) closeChatMenu();
+});
 
 // ==========================================
 // 🔐 인증 관련 함수 (Auth Functions)
@@ -409,6 +477,7 @@ function completeLogin(userData, askNotification) {
     const userDisplay = document.getElementById('current-user-display');
     if (userDisplay) userDisplay.innerText = `${currentUser.name} 님`;
     showLoginNotice('');
+    updateSettingsPanel();
 
     switchScreen('main-layout');
     switchSidebarTab('chats');
@@ -536,6 +605,8 @@ function handleLogout() {
 
     document.getElementById('active-chat-view').style.display = 'none';
     document.getElementById('no-chat-selected').style.display = 'flex';
+    document.getElementById('main-layout')?.classList.remove('in-room');
+    closeChatMenu();
 
     switchScreen('login-screen');
     alert("로그아웃 되었습니다.");
@@ -632,45 +703,46 @@ function loadFriendsList() {
     const listEl = document.getElementById('friends-list');
     if (!listEl) return;
 
-    listEl.innerHTML = '<div style="text-align:center; padding:20px; color:#888;">팀원 목록 불러오는 중...</div>';
+    listEl.innerHTML = '<div class="empty"><span>불러오는 중…</span></div>';
 
     database.ref('users').once('value', (snapshot) => {
         listEl.innerHTML = '';
-        if (!snapshot.exists()) {
-            listEl.innerHTML = '<div style="text-align:center; padding:20px; color:#888;">등록된 팀원이 없습니다.</div>';
+        const isSuperAdmin = checkIsAdmin(currentUser);
+        const groupMap = { company: '회사', family: '가족', friends: '친구', etc: '기타' };
+        const people = [];
+        if (snapshot.exists()) {
+            snapshot.forEach((child) => {
+                const user = child.val();
+                if (!user || !user.id) return;
+                if (currentUser && user.id === currentUser.id) return;
+                if (!isSuperAdmin && user.groupId !== currentUser.groupId) return;
+                people.push(user);
+            });
+        }
+        people.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko'));
+
+        if (people.length === 0) {
+            listEl.innerHTML = `<div class="empty"><i class="fa-solid fa-user-group"></i><strong>아직 함께하는 분이 없어요</strong><span>관리자에게 초대 링크를 받아 가족을 초대해 보세요.</span></div>`;
             return;
         }
 
-        const isSuperAdmin = checkIsAdmin(currentUser);
+        const label = document.createElement('div');
+        label.className = 'section-label';
+        label.innerText = `${people.length}명`;
+        listEl.appendChild(label);
 
-        snapshot.forEach((child) => {
-            const user = child.val();
-            if (currentUser && user.id === currentUser.id) return;
-            if (!isSuperAdmin && user.groupId !== currentUser.groupId) return;
-
-            const userColor = getUserAvatarColor(user.id);
+        people.forEach((user) => {
             const isTargetAdmin = checkIsAdmin(user);
-            const adminBadge = isTargetAdmin ? '<span style="color:#D69E2E; font-size:12px; margin-right:4px;">👑</span>' : '';
-            
-            const groupMap = { company: '회사', family: '가족', friends: '친구', etc: '기타' };
-            const groupName = groupMap[user.groupId] || '기타';
-            const groupBadge = isSuperAdmin && user.groupId 
-                ? `<span style="font-size:10px; background:#EDF2F7; color:#4A5568; padding:2px 6px; border-radius:4px; margin-left:4px;">${groupName}</span>` 
-                : '';
-
+            const groupBadge = isSuperAdmin && user.groupId ? ` <span class="tag">${escapeHtml(groupMap[user.groupId] || '기타')}</span>` : '';
             const userDiv = document.createElement('div');
-            userDiv.style = "padding:10px 12px; border-bottom:1px solid #EDF2F7; display:flex; justify-content:space-between; align-items:center; background:#fff; border-radius:8px; margin-bottom:6px;";
+            userDiv.className = 'person-item';
             userDiv.innerHTML = `
-                <div style="display:flex; align-items:center; gap:10px;">
-                    <div class="avatar" style="background:${userColor}; color:white; font-size:14px;">${escapeHtml(user.name.charAt(0))}</div>
-                    <div>
-                        <div style="font-weight:600; font-size:13px; color:#2D3748;">${adminBadge}${escapeHtml(user.name)} ${groupBadge}</div>
-                        <div style="font-size:11px; color:#A0AEC0;">@${escapeHtml(user.id)}</div>
-                    </div>
+                <div class="avatar" style="background:${getUserAvatarColor(user.id)}">${escapeHtml(String(user.name || '?').charAt(0))}</div>
+                <div class="person-body">
+                    <div class="person-name">${escapeHtml(user.name || '')}${isTargetAdmin ? ' <i class="fa-solid fa-crown" style="color:#D69E2E;font-size:.75rem" title="관리자"></i>' : ''}${groupBadge}</div>
+                    <div class="person-id">@${escapeHtml(user.id)}</div>
                 </div>
-                <button onclick="startDirectChat(${jsArg(user.id)}, ${jsArg(user.name)})" style="background:#EBF8FF; color:#3182CE; border:none; padding:5px 10px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600;">
-                    1:1 대화
-                </button>
+                <button class="btn btn-soft btn-sm" onclick="startDirectChat(${jsArg(user.id)}, ${jsArg(user.name)})"><i class="fa-regular fa-comment"></i> 대화</button>
             `;
             listEl.appendChild(userDiv);
         });
@@ -785,10 +857,8 @@ async function enterChatRoom(roomId, roomTitle) {
     const activeItem = document.getElementById(`room-item-${roomId}`);
     if (activeItem) activeItem.classList.add('active-room');
 
-    if (window.innerWidth <= 768) {
-        const sidebar = document.querySelector('.sidebar') || document.querySelector('.sidebar-panel') || document.getElementById('panel-chats')?.parentElement;
-        if (sidebar) sidebar.style.display = 'none';
-    }
+    document.getElementById('main-layout')?.classList.add('in-room');
+    closeChatMenu();
 
     const inputEl = document.getElementById('chat-input-text');
     if (inputEl && !inputEl.dataset.typingBound) {
@@ -816,24 +886,25 @@ async function enterChatRoom(roomId, roomTitle) {
 
         const titleEl = document.getElementById('chat-room-title');
         if (titleEl) titleEl.innerText = displayTitle || '대화방';
+        const subEl = document.getElementById('chat-room-sub');
+        const memberCount = Object.keys(currentRoomMembers || {}).length;
+        if (subEl) subEl.innerText = memberCount ? `${memberCount}명` : '';
 
         const headerActions = document.getElementById('chat-header-actions');
         if (headerActions) {
-            const actionBtnHtml = isOwner ? `
-                <button onclick="deleteChatRoom(${jsArg(currentRoomId)})" style="background:#FFF5F5; color:#E53E3E; border:1px solid #FEB2B2; padding:4px 8px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">🗑️ 삭제</button>
-            ` : `
-                <button onclick="leaveChatRoom()" style="background:#EDF2F7; color:#4A5568; border:none; padding:4px 8px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">🚪 나가기</button>
-            `;
-
-            const mobileBackBtnHtml = `
-                <button onclick="backToRoomList()" style="background:#EDF2F7; color:#2B6CB0; border:none; padding:4px 10px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:bold; margin-right:auto;">← 목록</button>
-            `;
+            const exitItem = isOwner
+                ? `<button class="menu-item danger" onclick="closeChatMenu(); deleteChatRoom(${jsArg(currentRoomId)})"><i class="fa-solid fa-trash-can"></i>대화방 삭제</button>`
+                : `<button class="menu-item danger" onclick="closeChatMenu(); leaveChatRoom()"><i class="fa-solid fa-right-from-bracket"></i>대화방 나가기</button>`;
 
             headerActions.innerHTML = `
-                ${mobileBackBtnHtml}
-                <button onclick="toggleInviteMemberModal()" style="background:#EBF8FF; color:#3182CE; border:none; padding:4px 8px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600;">➕ 초대</button>
-                <button onclick="toggleScheduleModal()" style="background:#EBF8FF; color:#3182CE; border:none; padding:4px 8px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600;">🗓️ 일정</button>
-                ${actionBtnHtml}
+                <button class="icon-btn" onclick="toggleScheduleModal()" aria-label="일정" title="일정"><i class="fa-regular fa-calendar"></i></button>
+                <button class="icon-btn" onclick="toggleChatMenu(event)" aria-label="메뉴" title="메뉴"><i class="fa-solid fa-ellipsis"></i></button>
+                <div id="chat-menu" class="menu hidden" role="menu">
+                    <button class="menu-item" onclick="closeChatMenu(); toggleInviteMemberModal()"><i class="fa-solid fa-user-plus"></i>대화상대 초대</button>
+                    <button class="menu-item" onclick="closeChatMenu(); toggleScheduleModal()"><i class="fa-regular fa-calendar"></i>함께 보는 일정</button>
+                    <div class="menu-sep"></div>
+                    ${exitItem}
+                </div>
             `;
         }
 
@@ -867,8 +938,7 @@ function listenMessages(roomId) {
         msgBox.innerHTML = '';
         if (!snapshot.exists()) return;
 
-        let lastSenderId = null;
-        let lastDateHeader = '';
+        const visible = [];
 
         // 🛠️ 유저가 대화방에 들어온 시각(myJoinedAt) 계산
         const myJoinedAt = (currentUser && currentRoomMembersJoinedAt[currentUser.id]) 
@@ -904,7 +974,7 @@ function listenMessages(roomId) {
                 // 📱 2) 팝업 알림 (PC & 안드로이드 완벽 대응)
         if ('Notification' in window && Notification.permission === 'granted') {
             const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : '새 메시지가 도착했습니다.'));
-            const title = `${msg.senderName || '팀원'}님의 메시지`;
+            const title = `${msg.senderName || '새 메시지'}님의 메시지`;
             const options = {
                 body: notifyBody,
                 icon: './icons/icon-192.png',
@@ -938,20 +1008,48 @@ function listenMessages(roomId) {
                 
             // ==========================================
 
-            const timeStr = formatTime(msg.timestamp);
-            const dateHeaderStr = formatDateHeader(msg.timestamp);
-            const userColor = getUserAvatarColor(msg.senderId || 'unknown');
+            visible.push({ msg, msgId, isMe, isSystem });
+        });
 
-            // 📅 1. 날짜 구분선
+        // 같은 사람이 같은 분에 연달아 보낸 메시지는 묶어서, 이름·사진은 처음에만, 시간은 마지막에만 보여 줍니다.
+        const minuteKey = (ts) => Math.floor((ts || 0) / 60000);
+        let lastDateHeader = '';
+        renderedMessages = {};
+
+        visible.forEach((item, i) => {
+            const { msg, msgId, isMe, isSystem } = item;
+            const prev = visible[i - 1];
+            const next = visible[i + 1];
+            const dateHeaderStr = formatDateHeader(msg.timestamp);
+
             if (dateHeaderStr && dateHeaderStr !== lastDateHeader) {
                 const dateDiv = document.createElement('div');
-                dateDiv.style = "text-align:center; margin:14px 0 8px 0; font-size:11px; color:#718096;";
-                dateDiv.innerHTML = `<span style="background:#E2E8F0; padding:4px 12px; border-radius:12px; font-weight:500;">${dateHeaderStr}</span>`;
+                dateDiv.className = 'date-divider';
+                dateDiv.innerHTML = `<span>${escapeHtml(dateHeaderStr)}</span>`;
                 msgBox.appendChild(dateDiv);
                 lastDateHeader = dateHeaderStr;
             }
 
-            // 🔢 2. 메시지 안 읽은 수 계산
+            const msgDiv = document.createElement('div');
+            msgDiv.id = `msg-${msgId}`;
+
+            if (isSystem) {
+                msgDiv.className = 'msg-system';
+                msgDiv.innerHTML = `<span>${escapeHtml(msg.text || msg.content || '')}</span>`;
+                msgBox.appendChild(msgDiv);
+                return;
+            }
+
+            const sameGroupAsPrev = prev && !prev.isSystem && prev.msg.senderId === msg.senderId
+                && minuteKey(prev.msg.timestamp) === minuteKey(msg.timestamp)
+                && formatDateHeader(prev.msg.timestamp) === dateHeaderStr;
+            const sameGroupAsNext = next && !next.isSystem && next.msg.senderId === msg.senderId
+                && minuteKey(next.msg.timestamp) === minuteKey(msg.timestamp)
+                && formatDateHeader(next.msg.timestamp) === dateHeaderStr;
+            const sameSenderAsPrev = prev && !prev.isSystem && prev.msg.senderId === msg.senderId
+                && formatDateHeader(prev.msg.timestamp) === dateHeaderStr;
+
+            // 안 읽은 사람 수
             let unreadCount = 0;
             if (currentRoomMembers) {
                 Object.keys(currentRoomMembers).forEach(memberId => {
@@ -961,108 +1059,153 @@ function listenMessages(roomId) {
                     }
                 });
             }
-            const unreadBadgeHtml = unreadCount > 0 
-                ? `<span style="font-size:10px; color:#3182CE; font-weight:bold; margin-bottom:1px;">${unreadCount}</span>` 
-                : '';
 
-            const isContinuous = (lastSenderId === msg.senderId) && !isSystem;
-            const msgDiv = document.createElement('div');
-            msgDiv.id = `msg-${msgId}`;
-            
-            if (isSystem) {
-                msgDiv.style = "display:flex; justify-content:center; margin:10px 0;";
-                msgDiv.innerHTML = `
-                    <div style="background:#EDF2F7; color:#4A5568; padding:5px 12px; border-radius:12px; font-size:11px; text-align:center; max-width:85%;">
-                        ${escapeHtml(msg.text || msg.content || '')}
-                    </div>
-                `;
-                lastSenderId = 'system';
-            } else {
-                msgDiv.style = `display:flex; gap:8px; margin-bottom:${isContinuous ? '4px' : '10px'}; flex-direction:${isMe ? 'row-reverse' : 'row'};`;
-                
-                let avatarHtml = '';
-                if (!isMe) {
-                    if (!isContinuous) {
-                        avatarHtml = `<div class="avatar" style="background:${userColor}; color:white; font-size:13px;">${escapeHtml((msg.senderName || '알').charAt(0))}</div>`;
-                    } else {
-                        avatarHtml = `<div style="width:38px; flex-shrink:0;"></div>`;
-                    }
-                }
+            let replyQuoteHtml = '';
+            if (msg.replyTo && !msg.isDeleted) {
+                replyQuoteHtml = `<div class="reply-quote"><b>${escapeHtml(msg.replyTo.senderName || '')}</b><span>${escapeHtml(msg.replyTo.text || '')}</span></div>`;
+            }
 
-                let replyQuoteHtml = '';
-                if (msg.replyTo) {
-                    replyQuoteHtml = `
-                        <div style="background:${isMe ? 'rgba(255,255,255,0.2)' : '#EDF2F7'}; padding:4px 8px; border-radius:6px; font-size:11px; margin-bottom:4px; border-left:3px solid ${isMe ? '#FFF' : '#3182CE'}; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                            <span style="font-weight:bold;">↪ ${escapeHtml(msg.replyTo.senderName)}</span>: ${escapeHtml(msg.replyTo.text)}
-                        </div>
-                    `;
-                }
+            let contentHtml = '';
+            const imgSrc = safeUrl(msg.imageUrl || (msg.type === 'image' ? msg.content : ''), true);
+            const isImageMsg = !!(msg.imageUrl || msg.type === 'image');
 
-                let contentHtml = '';
-                const imgSrc = safeUrl(msg.imageUrl || (msg.type === 'image' ? msg.content : ''), true);
-                const isImageMsg = !!(msg.imageUrl || msg.type === 'image');
-
-                // 📌 1. 삭제된 메시지인지 가장 먼저 확인합니다.
-                if (msg.isDeleted) {
-                contentHtml = `
-                    <div style="background:#EDF2F7; color:#A0AEC0; padding:8px 12px; border-radius:12px; font-size:12px; font-style:italic;">
-                        🚫 삭제된 메시지입니다.
-                    </div>
-                `;
+            if (msg.isDeleted) {
+                contentHtml = `<div class="bubble deleted"><i class="fa-solid fa-ban"></i> 삭제된 메시지입니다.</div>`;
             } else if (isImageMsg) {
                 contentHtml = imgSrc
-                    ? `<img src="${escapeHtml(imgSrc)}" onclick="openImageViewer(this.src)" style="max-width:200px; max-height:200px; border-radius:12px; border:1px solid #E2E8F0; cursor:pointer">`
-                    : `<div style="background:#EDF2F7; color:#A0AEC0; padding:8px 12px; border-radius:12px; font-size:12px;">📷 사진을 표시할 수 없습니다.</div>`;
+                    ? `<img class="msg-image bubble-target" src="${escapeHtml(imgSrc)}" alt="사진" onclick="openImageViewer(this.src)">`
+                    : `<div class="bubble deleted"><i class="fa-regular fa-image"></i> 사진을 표시할 수 없습니다.</div>`;
             } else if (msg.type === 'file') {
                 const fileHref = safeUrl(msg.fileData, false);
                 const fileLinkHtml = fileHref
-                    ? `<a href="${escapeHtml(fileHref)}" download="${escapeHtml(msg.fileName || 'file')}" style="color:${isMe ? '#EBF8FF' : '#3182CE'}; font-size:11px;">다운로드</a>`
-                    : `<span style="font-size:11px; opacity:0.7;">파일을 열 수 없습니다</span>`;
+                    ? `<a href="${escapeHtml(fileHref)}" download="${escapeHtml(msg.fileName || 'file')}">내려받기</a>`
+                    : `<span class="muted">파일을 열 수 없습니다</span>`;
                 contentHtml = `
-                    <div style="background:${isMe ? '#3182CE' : '#FFFFFF'}; color:${isMe ? '#FFF' : '#2D3748'}; padding:10px 12px; border-radius:12px;">
-                        <div style="font-weight:bold; font-size:12px; margin-bottom:4px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${escapeHtml(msg.fileName || 'file')}</div>
-                        ${fileLinkHtml}
-                    </div>
-                `;
+                    <div class="bubble bubble-target msg-file">
+                        <i class="fa-regular fa-file-lines"></i>
+                        <div><div class="file-name">${escapeHtml(msg.fileName || 'file')}</div>${fileLinkHtml}</div>
+                    </div>`;
             } else {
-                contentHtml = `
-                    <div style="background:${isMe ? '#3182CE' : '#FFFFFF'}; color:${isMe ? '#FFF' : '#2D3748'}; padding:8px 12px; border-radius:12px; margin-top:2px;">
-                        ${replyQuoteHtml}
-                        ${escapeHtml(msg.text || msg.content || '')}
-                    </div>
-                `;
+                contentHtml = `<div class="bubble bubble-target">${replyQuoteHtml}<div class="bubble-text">${escapeHtml(msg.text || msg.content || '')}</div></div>`;
             }
 
-                // 삭제된 메시지가 아닐 때만 답장/삭제 버튼 표시 (글자는 jsArg로 안전하게 넣음)
-                const replyText = msg.text || msg.fileName || '첨부 메시지';
-                const replyBtnHtml = msg.isDeleted ? '' : `<button onclick="setReplyTarget(${jsArg(msgId)}, ${jsArg(msg.senderName || '알 수 없음')}, ${jsArg(replyText)})" style="...">답장</button>`;
-                const deleteBtnHtml = (isMe && !msg.isDeleted) ? `<button onclick="deleteMessage(${jsArg(msgId)})" style="...">삭제</button>` : '';
+            renderedMessages[msgId] = {
+                senderName: msg.senderName || '알 수 없음',
+                text: msg.isDeleted ? '' : (msg.text || msg.content || ''),
+                replyText: msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지'),
+                isMe,
+                isDeleted: !!msg.isDeleted
+            };
 
-                const bubbleHtml = `
-                    <div style="display:flex; flex-direction:column; align-items:${isMe ? 'flex-end' : 'flex-start'};">
-                        ${(!isMe && !isContinuous) ? `<span style="font-size:11px; color:#718096; margin-bottom:3px; font-weight:500;">${escapeHtml(msg.senderName || '알 수 없음')}</span>` : ''}
-                        <div style="display:flex; align-items:flex-end; gap:5px; flex-direction:${isMe ? 'row-reverse' : 'row'};">
-                            ${contentHtml}
-                            <div style="display:flex; flex-direction:column; align-items:${isMe ? 'flex-end' : 'flex-start'}; gap:1px;">
-                                ${unreadBadgeHtml}
-                                <span style="font-size:10px; color:#A0AEC0; white-space:nowrap;">${timeStr}</span>
-                                <div style="display:flex; gap:2px;">
-                                    ${replyBtnHtml}
-                                    ${deleteBtnHtml}
-                                </div>
-                            </div>
+            const showName = !isMe && !sameSenderAsPrev;
+            const showAvatar = !isMe && !sameGroupAsPrev;
+            const showTime = !sameGroupAsNext;
+            const userColor = getUserAvatarColor(msg.senderId || 'unknown');
+
+            msgDiv.className = `msg-row ${isMe ? 'me' : 'other'} ${sameGroupAsPrev ? 'cont' : ''}`;
+            msgDiv.dataset.msgId = msgId;
+            msgDiv.innerHTML = `
+                ${isMe ? '' : (showAvatar
+                    ? `<div class="avatar avatar-sm" style="background:${userColor}">${escapeHtml((msg.senderName || '알').charAt(0))}</div>`
+                    : '<div class="avatar-spacer"></div>')}
+                <div class="msg-col">
+                    ${showName ? `<div class="msg-name">${escapeHtml(msg.senderName || '알 수 없음')}</div>` : ''}
+                    <div class="msg-line">
+                        ${contentHtml}
+                        <div class="msg-meta">
+                            ${unreadCount > 0 ? `<span class="msg-unread">${unreadCount}</span>` : ''}
+                            ${showTime ? `<span class="msg-time">${escapeHtml(formatTime(msg.timestamp))}</span>` : ''}
                         </div>
+                        ${msg.isDeleted ? '' : `<button class="msg-more" onclick="openMessageActions(${jsArg(msgId)})" aria-label="메시지 메뉴"><i class="fa-solid fa-ellipsis"></i></button>`}
                     </div>
-                `;
-
-                msgDiv.innerHTML = avatarHtml + bubbleHtml;
-                lastSenderId = msg.senderId;
-            }        
+                </div>
+            `;
             msgBox.appendChild(msgDiv);
         });
         msgBox.scrollTop = msgBox.scrollHeight;
-        });
-        }
+    });
+}
+
+// ==========================================
+// 💬 메시지 길게 누르기(또는 ⋯) 메뉴: 답장·복사·삭제
+// ==========================================
+let renderedMessages = {};
+let actionTargetMsgId = null;
+
+function openMessageActions(msgId) {
+    const info = renderedMessages[msgId];
+    if (!info || info.isDeleted) return;
+    actionTargetMsgId = msgId;
+
+    let sheet = document.getElementById('msg-action-sheet');
+    if (!sheet) {
+        sheet = document.createElement('div');
+        sheet.id = 'msg-action-sheet';
+        sheet.className = 'sheet-overlay';
+        sheet.addEventListener('click', (e) => { if (e.target === sheet) closeMessageActions(); });
+        document.body.appendChild(sheet);
+    }
+    const preview = info.replyText.length > 60 ? info.replyText.slice(0, 60) + '…' : info.replyText;
+    sheet.innerHTML = `
+        <div class="sheet" role="menu">
+            <div class="sheet-preview"><b></b><span></span></div>
+            <button class="sheet-btn" data-act="reply"><i class="fa-solid fa-reply"></i>답장</button>
+            ${info.text ? '<button class="sheet-btn" data-act="copy"><i class="fa-regular fa-copy"></i>복사</button>' : ''}
+            ${info.isMe ? '<button class="sheet-btn danger" data-act="delete"><i class="fa-regular fa-trash-can"></i>삭제</button>' : ''}
+            <button class="sheet-btn cancel" data-act="cancel">닫기</button>
+        </div>`;
+    sheet.querySelector('.sheet-preview b').innerText = info.senderName;
+    sheet.querySelector('.sheet-preview span').innerText = preview;
+    sheet.querySelectorAll('.sheet-btn').forEach(btn => btn.addEventListener('click', () => handleMessageAction(btn.dataset.act)));
+    sheet.style.display = 'flex';
+}
+
+function closeMessageActions() {
+    const sheet = document.getElementById('msg-action-sheet');
+    if (sheet) sheet.style.display = 'none';
+    actionTargetMsgId = null;
+}
+
+function handleMessageAction(act) {
+    const msgId = actionTargetMsgId;
+    const info = renderedMessages[msgId];
+    closeMessageActions();
+    if (!info) return;
+    if (act === 'reply') setReplyTarget(msgId, info.senderName, info.replyText);
+    else if (act === 'copy') {
+        try { navigator.clipboard.writeText(info.text); } catch (e) {}
+    } else if (act === 'delete') deleteMessage(msgId);
+}
+
+// 길게 누르기(휴대폰)·오른쪽 클릭(컴퓨터)으로 메뉴 열기
+(function bindMessageLongPress() {
+    let timer = null, startX = 0, startY = 0;
+    const findTarget = (el) => {
+        const row = el && el.closest ? el.closest('.msg-row') : null;
+        if (!row || !el.closest('.bubble-target')) return null;
+        return row.dataset.msgId || null;
+    };
+    document.addEventListener('touchstart', (e) => {
+        const id = findTarget(e.target);
+        if (!id) return;
+        const t = e.touches[0];
+        startX = t.clientX; startY = t.clientY;
+        clearTimeout(timer);
+        timer = setTimeout(() => { timer = null; if (navigator.vibrate) navigator.vibrate(15); openMessageActions(id); }, 450);
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+        if (!timer) return;
+        const t = e.touches[0];
+        if (Math.abs(t.clientX - startX) > 10 || Math.abs(t.clientY - startY) > 10) { clearTimeout(timer); timer = null; }
+    }, { passive: true });
+    document.addEventListener('touchend', () => { clearTimeout(timer); timer = null; });
+    document.addEventListener('contextmenu', (e) => {
+        const id = findTarget(e.target);
+        if (!id) return;
+        e.preventDefault();
+        openMessageActions(id);
+    });
+})();
 
 async function deleteMessage(msgId) {
     if (!currentRoomId || !msgId) return;
@@ -1325,6 +1468,25 @@ async function getUnreadCount(roomId, room) {
     return count;
 }
 
+const EMPTY_ROOMS_HTML = `
+    <div class="empty">
+        <i class="fa-regular fa-comments"></i>
+        <strong>아직 대화방이 없어요</strong>
+        <span>오른쪽 위 연필 버튼으로 새 대화방을 만들거나, 가족 탭에서 1:1 대화를 시작해 보세요.</span>
+    </div>`;
+
+// 목록용 시간: 오늘은 시각, 어제는 "어제", 그 전은 날짜
+function formatListTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (ts >= startOfToday) return formatTime(ts);
+    if (ts >= startOfToday - 86400000) return '어제';
+    if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}월 ${d.getDate()}일`;
+    return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
+}
+
 function loadChatRooms() {
     const chatListEl = document.getElementById('chat-list');
     if (!chatListEl) return;
@@ -1334,18 +1496,19 @@ function loadChatRooms() {
         database.ref('rooms').off('value', roomsListener);
         roomsListener = null;
     } else {
-        chatListEl.innerHTML = '<div style="text-align:center; padding:20px; color:#888;">대화방 목록 불러오는 중...</div>';
+        chatListEl.innerHTML = '<div class="empty"><span>대화방을 불러오는 중…</span></div>';
     }
 
     roomsListener = database.ref('rooms').on('value', async (snapshot) => {
         const renderId = ++currentRenderId;
 
         if (!snapshot.exists()) {
-            chatListEl.innerHTML = '<div style="text-align:center; padding:20px; color:#888;">개설된 대화방이 없습니다.</div>';
+            chatListEl.innerHTML = EMPTY_ROOMS_HTML;
             return;
         }
 
         const isSuperAdmin = checkIsAdmin(currentUser);
+        const isAdminView = isSuperAdmin;
 
         const rawList = [];
         snapshot.forEach((child) => {
@@ -1380,20 +1543,16 @@ function loadChatRooms() {
 
         chatListEl.innerHTML = '';
         if (validRooms.length === 0) {
-            chatListEl.innerHTML = '<div style="text-align:center; padding:20px; color:#888;">참여 중인 대화방이 없습니다.</div>';
+            chatListEl.innerHTML = EMPTY_ROOMS_HTML;
             return;
         }
 
         const fragment = document.createDocumentFragment();
 
         validRooms.forEach(({ roomId, room, unreadCount, isJoined }) => {
-            const isPinned = room.pinnedBy && currentUser && room.pinnedBy[currentUser.id];
-            const unreadBadgeHtml = unreadCount > 0 
-                ? `<span style="background:#E53E3E; color:white; font-size:11px; font-weight:bold; padding:2px 6px; border-radius:10px; margin-left:6px; flex-shrink:0;">${unreadCount > 99 ? '99+' : unreadCount}</span>` 
-                : '';
-
-            const timeStr = formatTime(room.lastTimestamp);
+            const isPinned = !!(room.pinnedBy && currentUser && room.pinnedBy[currentUser.id]);
             const isLocked = !!room.password;
+            const memberCount = Object.keys(room.membersInfo || room.members || {}).length;
 
             let displayTitle = room.title || '대화방';
             if (room.isDirect && room.membersInfo && currentUser) {
@@ -1401,46 +1560,25 @@ function loadChatRooms() {
                 if (partnerId) displayTitle = room.membersInfo[partnerId];
             }
 
-            const adminBadge = (isSuperAdmin && !isJoined) 
-                ? '<span style="font-size:10px; background:#EDF2F7; color:#718096; padding:2px 5px; border-radius:4px; font-weight:normal;">관전</span>' 
-                : '';
-
-            const firstChar = displayTitle.charAt(0);
-            const roomColor = getUserAvatarColor(roomId);
-
             const roomDiv = document.createElement('div');
             roomDiv.className = `chat-room-item ${currentRoomId === roomId ? 'active-room' : ''}`;
             roomDiv.id = `room-item-${roomId}`;
             roomDiv.setAttribute("data-title", displayTitle);
-            roomDiv.style = `padding:10px 12px; border-bottom:1px solid #E2E8F0; cursor:pointer; display:flex; align-items:center; gap:10px; background:${isPinned ? '#F7FAFC' : '#fff'};`;
-
             roomDiv.onclick = () => attemptEnterRoom(roomId, displayTitle, room.password);
 
             roomDiv.innerHTML = `
-                <div class="avatar" style="background:${roomColor}; color:white; font-size:14px; position:relative;">
-                    ${escapeHtml(firstChar)}
-                </div>
-                <div style="flex:1; overflow:hidden;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
-                        <span style="font-weight:600; font-size:13px; color:#2D3748; display:flex; align-items:center; gap:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                            ${isPinned ? '<span style="color:#DD6B20; font-size:12px;">📌</span>' : ''}
-                            ${escapeHtml(displayTitle)} ${adminBadge}
-                            ${isLocked ? '🔒' : ''}
-                        </span>
-                        <div style="display:flex; align-items:center; gap:4px;">
-                            <span style="font-size:10px; color:#A0AEC0; flex-shrink:0;">${timeStr}</span>
-                            <button onclick="togglePinRoom(${jsArg(roomId)}, event)" style="background:none; border:none; color:${isPinned ? '#DD6B20' : '#CBD5E0'}; cursor:pointer; font-size:12px; padding:0 2px;">
-                                📌
-                            </button>
-                        </div>
+                <div class="avatar" style="background:${getUserAvatarColor(room.isDirect ? displayTitle : roomId)}">${escapeHtml(displayTitle.charAt(0))}</div>
+                <div class="room-body">
+                    <div class="room-top">
+                        <span class="room-name">${escapeHtml(displayTitle)}${(!room.isDirect && memberCount > 2) ? `<span class="room-count">${memberCount}</span>` : ''}<span class="room-icons">${isLocked ? '<i class="fa-solid fa-lock" title="잠긴 방"></i>' : ''}</span>${(isAdminView && !isJoined) ? ' <span class="tag">관리자 보기</span>' : ''}</span>
+                        <span class="room-time">${escapeHtml(formatListTime(room.lastTimestamp))}</span>
                     </div>
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <span style="font-size:12px; color:#718096; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:180px;">
-                            ${escapeHtml(room.lastMessage || '')}
-                        </span>
-                        ${unreadBadgeHtml}
+                    <div class="room-bottom">
+                        <span class="room-preview">${escapeHtml(room.lastMessage || '')}</span>
+                        ${unreadCount > 0 ? `<span class="badge">${unreadCount > 99 ? '99+' : unreadCount}</span>` : ''}
                     </div>
                 </div>
+                <button class="pin-btn ${isPinned ? 'pinned' : ''}" onclick="togglePinRoom(${jsArg(roomId)}, event)" aria-label="${isPinned ? '고정 해제' : '맨 위에 고정'}" title="${isPinned ? '고정 해제' : '맨 위에 고정'}"><i class="fa-solid fa-thumbtack"></i></button>
             `;
             fragment.appendChild(roomDiv);
         });
@@ -1466,7 +1604,7 @@ function loadFriendsForCreateRoom() {
     const listEl = document.getElementById('create-room-friends-list');
     if (!listEl) return;
 
-    listEl.innerHTML = '<div style="font-size:12px; color:#888; text-align:center;">목록 불러오는 중...</div>';
+    listEl.innerHTML = '<div class="empty" style="padding:1rem"><span>불러오는 중…</span></div>';
 
     database.ref('users').once('value').then((snapshot) => {
         listEl.innerHTML = '';
@@ -1480,10 +1618,10 @@ function loadFriendsForCreateRoom() {
             if (!isSuperAdmin && user.groupId !== currentUser.groupId) return;
 
             const item = document.createElement('label');
-            item.style = "display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:6px; cursor:pointer;";
             item.innerHTML = `
                 <input type="checkbox" value="${escapeHtml(user.id)}" data-name="${escapeHtml(user.name)}" class="create-room-friend-checkbox">
-                <span>${escapeHtml(user.name)} (@${escapeHtml(user.id)})</span>
+                <div class="avatar avatar-sm" style="background:${getUserAvatarColor(user.id)}">${escapeHtml(String(user.name || '?').charAt(0))}</div>
+                <span>${escapeHtml(user.name)}</span>
             `;
             listEl.appendChild(item);
         });
@@ -1587,7 +1725,7 @@ function listenSharedSchedules() {
     scheduleListener = database.ref(`rooms/${currentRoomId}/schedules`).on('value', (snapshot) => {
         listEl.innerHTML = '';
         if (!snapshot.exists()) {
-            listEl.innerHTML = '<div style="text-align:center; padding:30px; color:#888; font-size:12px;">등록된 공유 일정이 없습니다.</div>';
+            listEl.innerHTML = '<div class="empty"><i class="fa-regular fa-calendar"></i><strong>아직 일정이 없어요</strong><span>위에서 날짜와 내용을 넣어 함께 볼 일정을 등록해 보세요.</span></div>';
             return;
         }
 
@@ -1596,15 +1734,14 @@ function listenSharedSchedules() {
             const schedId = child.key;
 
             const item = document.createElement('div');
-            item.style = "display:flex; justify-content:space-between; align-items:center; background:white; padding:8px 10px; border-radius:6px; border:1px solid #ddd; margin-bottom:6px;";
+            item.className = 'sched-item';
             item.innerHTML = `
-                <div>
-                    <div style="font-weight:600; color:#333; font-size:13px;">${escapeHtml(sched.title)}</div>
-                    <div style="font-size:11px; color:#666; margin-top:2px;">
-                        📅 ${escapeHtml(sched.date)} <span style="margin-left:6px; color:#3182CE;">by ${escapeHtml(sched.creatorName)}</span>
-                    </div>
+                <div class="sched-date">${escapeHtml(sched.date || '')}</div>
+                <div class="sched-body">
+                    <div class="sched-title">${escapeHtml(sched.title || '')}</div>
+                    <div class="sched-by">${escapeHtml(sched.creatorName || '')} 님이 등록</div>
                 </div>
-                <button onclick="deleteSharedSchedule(${jsArg(schedId)})" style="background:none; border:none; color:#E53E3E; cursor:pointer; font-size:12px; padding:4px;">🗑️</button>
+                <button class="icon-btn" onclick="deleteSharedSchedule(${jsArg(schedId)})" aria-label="일정 삭제"><i class="fa-regular fa-trash-can"></i></button>
             `;
             listEl.appendChild(item);
         });
@@ -1749,27 +1886,20 @@ function switchAdminTab(tabName) {
     const roomsTab = document.getElementById('admin-tab-rooms');
     const usersBtn = document.getElementById('admin-tab-users-btn');
     const roomsBtn = document.getElementById('admin-tab-rooms-btn');
+    const isUsers = tabName === 'users';
 
-    if (tabName === 'users') {
-        if (usersTab) usersTab.style.display = 'block';
-        if (roomsTab) roomsTab.style.display = 'none';
-        if (usersBtn) { usersBtn.style.background = '#3182CE'; usersBtn.style.color = '#FFF'; }
-        if (roomsBtn) { roomsBtn.style.background = '#EDF2F7'; roomsBtn.style.color = '#4A5568'; }
-        loadAdminUsersList();
-    } else {
-        if (usersTab) usersTab.style.display = 'none';
-        if (roomsTab) roomsTab.style.display = 'block';
-        if (roomsBtn) { roomsBtn.style.background = '#3182CE'; roomsBtn.style.color = '#FFF'; }
-        if (usersBtn) { usersBtn.style.background = '#EDF2F7'; usersBtn.style.color = '#4A5568'; }
-        loadAdminRoomsList();
-    }
+    if (usersTab) usersTab.style.display = isUsers ? 'block' : 'none';
+    if (roomsTab) roomsTab.style.display = isUsers ? 'none' : 'block';
+    if (usersBtn) usersBtn.className = isUsers ? 'btn-soft' : 'btn-secondary';
+    if (roomsBtn) roomsBtn.className = isUsers ? 'btn-secondary' : 'btn-soft';
+    if (isUsers) loadAdminUsersList(); else loadAdminRoomsList();
 }
 
 function loadAdminUsersList() {
     const listEl = document.getElementById('admin-tab-users');
     if (!listEl) return;
 
-    listEl.innerHTML = '<div style="text-align:center; padding:15px; color:#888;">회원 목록 불러오는 중...</div>';
+    listEl.innerHTML = '<div style="text-align:center; padding:15px; color:var(--text-muted);">회원 목록 불러오는 중...</div>';
 
     database.ref('users').once('value', (snapshot) => {
         listEl.innerHTML = '';
@@ -1780,7 +1910,7 @@ function loadAdminUsersList() {
         snapshot.forEach((child) => { total++; if ((child.val() || {}).authUid) linked++; });
         const summary = document.createElement('div');
         summary.id = 'admin-auth-summary';
-        summary.style = `margin-bottom:8px; padding:8px 10px; border-radius:8px; font-size:12px; ${linked === total ? 'background:#F0FFF4; color:#276749;' : 'background:#FFFAF0; color:#9C4221;'}`;
+        summary.style = `margin-bottom:8px; padding:8px 10px; border-radius:8px; font-size:12px; ${linked === total ? 'background:var(--accent-soft); color:var(--accent-text);' : 'background:var(--warn-soft); color:var(--warn-text);'}`;
         summary.innerText = linked === total
             ? `🔐 모든 회원(${total}명)이 보안 계정에 연결되었습니다.`
             : `🔐 보안 계정 연결: ${linked}/${total}명 — 아직인 분은 앱에서 한 번 로그인하시면 연결됩니다.`;
@@ -1793,16 +1923,16 @@ function loadAdminUsersList() {
             const userGroup = user.groupId || 'etc';
 
             const item = document.createElement('div');
-            item.style = "display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid #EDF2F7; font-size:12px;";
+            item.style = "display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border); font-size:12px;";
             
             item.innerHTML = `
                 <div>
-                    <span style="font-weight:600; color:#2D3748;">${isTargetAdmin ? '👑 ' : ''}${escapeHtml(user.name)}</span>
-                    <span style="font-size:10px; color:#A0AEC0;">(@${escapeHtml(user.id)})</span>
-                    <span class="auth-link-badge" style="font-size:10px; margin-left:4px; color:${user.authUid ? '#38A169' : '#DD6B20'};">${user.authUid ? '🔐연결됨' : '⏳미연결'}</span>
+                    <span style="font-weight:600; color:var(--text);">${isTargetAdmin ? '👑 ' : ''}${escapeHtml(user.name)}</span>
+                    <span style="font-size:10px; color:var(--text-muted);">(@${escapeHtml(user.id)})</span>
+                    <span class="auth-link-badge" style="font-size:10px; margin-left:4px; color:${user.authUid ? 'var(--accent-text)' : 'var(--warn-text)'};">${user.authUid ? '🔐연결됨' : '⏳미연결'}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:6px;">
-                    <select onchange="changeUserGroup(${jsArg(user.id)}, this.value)" style="padding:3px 5px; font-size:11px; border-radius:4px; border:1px solid #CBD5E0; background:#fff; color:#4A5568;">
+                    <select onchange="changeUserGroup(${jsArg(user.id)}, this.value)" style="padding:3px 5px; font-size:11px; border-radius:4px; border:1px solid var(--border); background:var(--surface); color:var(--text);">
                         <option value="company" ${userGroup === 'company' ? 'selected' : ''}>🏢 회사</option>
                         <option value="family" ${userGroup === 'family' ? 'selected' : ''}>🏠 가족</option>
                         <option value="friends" ${userGroup === 'friends' ? 'selected' : ''}>🎓 친구</option>
@@ -1810,8 +1940,8 @@ function loadAdminUsersList() {
                     </select>
 
                     ${(isMe || isTargetAdmin) 
-                        ? '<span style="font-size:10px; color:#CBD5E0;">(본인/관리자)</span>' 
-                        : `<button onclick="adminKickUser(${jsArg(user.id)}, ${jsArg(user.name)})" style="background:#FFF5F5; color:#E53E3E; border:1px solid #FEB2B2; padding:3px 6px; border-radius:4px; font-size:11px; cursor:pointer;">🚫 강퇴</button>`
+                        ? '<span style="font-size:10px; color:var(--text-muted);">(본인/관리자)</span>' 
+                        : `<button onclick="adminKickUser(${jsArg(user.id)}, ${jsArg(user.name)})" style="background:var(--danger-soft); color:var(--danger); border:none; padding:3px 6px; border-radius:4px; font-size:11px; cursor:pointer;">🚫 강퇴</button>`
                     }
                 </div>
             `;
@@ -1848,12 +1978,12 @@ function loadAdminRoomsList() {
             const roomId = child.key;
 
             const item = document.createElement('div');
-            item.style = "display:flex; justify-content:space-between; align-items:center; padding:8px; border-bottom:1px solid #EDF2F7; font-size:12px;";
+            item.style = "display:flex; justify-content:space-between; align-items:center; padding:8px; border-bottom:1px solid var(--border); font-size:12px;";
             item.innerHTML = `
                 <div style="overflow:hidden; padding-right:8px;">
-                    <div style="font-weight:600; color:#2D3748; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(room.title || '1:1 대화방')}</div>
+                    <div style="font-weight:600; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(room.title || '1:1 대화방')}</div>
                 </div>
-                <button onclick="adminDeleteRoom(${jsArg(roomId)}, ${jsArg(room.title || '대화방')})" style="background:#FFF5F5; color:#E53E3E; border:1px solid #FEB2B2; padding:3px 6px; border-radius:4px; font-size:11px; cursor:pointer;">
+                <button onclick="adminDeleteRoom(${jsArg(roomId)}, ${jsArg(room.title || '대화방')})" style="background:var(--danger-soft); color:var(--danger); border:none; padding:3px 6px; border-radius:4px; font-size:11px; cursor:pointer;">
                     🗑️ 폐쇄
                 </button>
             `;
@@ -1922,7 +2052,7 @@ function toggleInviteMemberModal() {
 async function loadFriendsToInvite() {
     const listEl = document.getElementById('invite-friends-list');
     if (!listEl) return;
-    listEl.innerHTML = '<div style="font-size:12px; color:#888; text-align:center;">목록 불러오는 중...</div>';
+    listEl.innerHTML = '<div class="empty" style="padding:1rem"><span>불러오는 중…</span></div>';
 
     try {
         const roomSnap = await database.ref(`rooms/${currentRoomId}`).once('value');
@@ -1939,12 +2069,12 @@ async function loadFriendsToInvite() {
             const user = child.val();
             const isAlreadyMember = !!currentMembers[user.id];
 
-            if (!isAlreadyMember) {
+            if (user && user.id && !isAlreadyMember) {
                 const item = document.createElement('label');
-                item.style = "display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:6px; cursor:pointer;";
                 item.innerHTML = `
                     <input type="checkbox" class="invite-friend-checkbox" value="${escapeHtml(user.id)}" data-name="${escapeHtml(user.name)}">
-                    <span>${escapeHtml(user.name)} (@${escapeHtml(user.id)})</span>
+                    <div class="avatar avatar-sm" style="background:${getUserAvatarColor(user.id)}">${escapeHtml(String(user.name || '?').charAt(0))}</div>
+                    <span>${escapeHtml(user.name)}</span>
                 `;
                 listEl.appendChild(item);
             }
@@ -1958,7 +2088,7 @@ async function inviteSelectedFriends() {
     if (!currentRoomId || !currentUser) return;
 
     const checkedBoxes = document.querySelectorAll('.invite-friend-checkbox:checked');
-    if (checkedBoxes.length === 0) return alert("초대할 팀원을 선택해 주세요.");
+    if (checkedBoxes.length === 0) return alert("초대할 분을 선택해 주세요.");
 
     try {
         const roomRef = database.ref(`rooms/${currentRoomId}`);
@@ -1985,7 +2115,7 @@ async function inviteSelectedFriends() {
             timestamp: now
         });
 
-        alert(`${invitedNames.length}명의 팀원을 초대했습니다!`);
+        alert(`${invitedNames.length}명을 초대했습니다.`);
         toggleInviteMemberModal();
     } catch (error) {
         console.error("친구 초대 실패:", error);

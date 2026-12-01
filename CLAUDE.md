@@ -20,12 +20,23 @@
 ## 구조
 
 - 순수 HTML/CSS/JS, 빌드 도구 없음.
-- index.html(약 320줄): 화면 뼈대 + Firebase 초기화. app.js(약 2130줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/, tests/(시험).
+- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2260줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/, tests/(시험).
 - Firebase 8.10.1(옛 firebase.xxx() 방식, gstatic CDN)의 app·database(Realtime Database)·messaging을 씁니다. 프로젝트 ID my-team-chat-2712e.
 - Firebase 설정값(apiKey 등)은 웹앱용 공개 식별자이며 비밀이 아닙니다. index.html과 firebase-messaging-sw.js에 같은 값이 한 번씩 들어 있어서 바꿀 때는 둘 다 고칩니다.
   푸시용 공개 키(VAPID)는 app.js에 있습니다. 메모·보고에 옮겨 적지 않습니다.
-- 화면은 switchScreen('login-screen' | 'register-screen' | 'main-layout')으로 바꿉니다. main-layout 안의 사이드바 탭은 switchSidebarTab('chats' | 'friends'),
-  채팅 화면은 active-chat-view(방을 고르지 않았을 때는 no-chat-selected)입니다.
+- 화면은 switchScreen('login-screen' | 'register-screen' | 'main-layout')으로 바꿉니다. 목록 쪽 아래 탭은 switchSidebarTab('chats' | 'friends' | 'settings')
+  (화면 이름: 대화 · 가족 · 설정). 대화 화면은 active-chat-view(방을 고르지 않았을 때는 no-chat-selected)입니다.
+- 디자인(2026-12-01 개편, 사용자 선택: 따뜻한 초록·전체 개편·"보통 + 설정에서 크게"):
+  - style.css 맨 위 CSS 변수(--accent 등)로만 색을 씁니다. 다크 모드는 변수만 바뀝니다(시스템 설정 따름, html[data-theme="light|dark"]로 고정 가능).
+    app.js가 만드는 HTML에도 #3182CE 같은 색 숫자를 직접 쓰지 말고 class 또는 var(--…)를 씁니다.
+  - 글자 크기: html[data-font="large"]이면 기준 글자가 16px→18px. 모든 크기는 rem으로 씁니다.
+    설정값은 localStorage 'wm.fontSize'(normal|large), 'wm.theme'(auto|light|dark). index.html head의 작은 스크립트가 그리기 전에 적용합니다.
+  - 휴대폰(767px 이하): 목록과 대화를 한 장씩. 방에 들어가면 #main-layout에 class "in-room"(backToRoomList가 뗌). 768px 이상은 나란히, 900px 이상은 가운데 카드.
+    iPhone 안전 영역은 --safe-top/--safe-bottom.
+  - 대화방 위쪽: ← (휴대폰만) · 방 이름과 인원 · 일정 · ⋯ 메뉴(#chat-menu: 초대·일정·나가기/삭제).
+  - 메시지: .msg-row(me|other, 같은 분에 연달아 보내면 cont) > .msg-col > .msg-name / .msg-line(.bubble + .msg-meta). 이름·사진은 묶음의 처음에만,
+    시간은 끝에만 보입니다. 답장·복사·삭제는 메시지를 길게 누르기(휴대폰)·오른쪽 클릭·⋯(컴퓨터 마우스 올리면)로 여는 시트(openMessageActions, renderedMessages).
+  - 글꼴은 Pretendard(jsDelivr CDN), 아이콘은 Font Awesome 6.4(cdnjs). 둘 다 못 불러와도 기본 글꼴로 동작합니다.
 - 그룹: company(회사) / family(가족) / friends(친구) / etc(기타). 사용자의 groupId로 저장하고, 초대 링크로 가입하면 링크에 정해 둔 그룹이 됩니다.
 - 초대 링크는 ?invite=코드로 열면 가입 화면에 코드가 채워집니다(checkInviteUrlParam).
 - 화면에 글자를 넣을 때: HTML 안에는 escapeHtml, onclick="함수(...)" 인자에는 jsArg(값)을 씁니다('${escapeHtml(x)}' 형태 금지 — 따옴표가 풀려 코드가 실행됨).
@@ -101,6 +112,8 @@
 - 알림 권한·서비스 워커 등록·alert/confirm·소리는 시험에서 가짜로 처리합니다. 서비스 워커는 tests/sw_test.js가 node로 따로 시험합니다.
 - 시험 데이터는 모두 가짜 이름·가짜 대화로 만듭니다(가짜 메시지 키는 실제 push 키보다 앞서도록 -A로 시작).
 - 고칠 때마다 이 시험을 돌리고, 새로 고친 내용에 맞는 시험을 함께 추가합니다.
+- 시험 브라우저는 바깥 글꼴·아이콘을 막으므로 화면 캡처로 디자인을 볼 때는 npm으로 받은 @fortawesome/fontawesome-free@6.4.0, pretendard@1.3.9를
+  같은 주소로 바꿔 끼워서 봅니다(시험 저장소에는 넣지 않음).
 
 ## 최근 이력
 
@@ -112,3 +125,5 @@
 - 2026-11-23 앱 이름을 "Web Messenger"로 통일(화면 제목·manifest·iPhone 홈 화면 이름·알림 기본 제목). 시험 54개.
 - 2026-11-25 보안 1단계: 로그인할 때 Firebase 정식 계정(Authentication)을 자동으로 만들어 연결, 자동 로그인을 정식 로그인 상태로 변경
   (기기에 비밀번호 값 저장 안 함), 관리자 화면에 연결 현황 표시. 시험 78개.
+- 2026-12-01 디자인 전면 개편: 따뜻한 초록 테마, 휴대폰 한 장씩 화면·아래 탭(대화·가족·설정), 설정 화면(글자 크기·화면 밝기·비밀번호·관리자),
+  다크 모드, 메시지 묶어 보이기, 길게 눌러 답장·복사·삭제, ⋯ 메뉴, 가족 앱 문구. 시험 104개.

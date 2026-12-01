@@ -143,15 +143,15 @@ def main():
         check("로그인 후 이름 표시", "가짜엄마" in page.inner_text("#current-user-display"))
         check("방 목록에 가족방 표시", page.locator("#room-item--Room0001").count() == 1)
         badge = page.inner_text("#room-item--Room0001")
-        check("안 읽은 수 2 표시", page.inner_text('#room-item--Room0001 span[style*="E53E3E"]') == "2", badge)
+        check("안 읽은 수 2 표시", page.inner_text('#room-item--Room0001 .badge') == "2", badge)
         page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'하나 더', timestamp: Date.now()}).then(()=>database.ref('rooms/-Room0001').update({lastMessage:'하나 더', lastTimestamp: Date.now()}))")
         page.wait_for_timeout(400)
         badge = page.inner_text("#room-item--Room0001")
-        check("새 메시지가 오면 안 읽은 수 3으로 늘어남", page.inner_text('#room-item--Room0001 span[style*="E53E3E"]') == "3", badge)
+        check("새 메시지가 오면 안 읽은 수 3으로 늘어남", page.inner_text('#room-item--Room0001 .badge') == "3", badge)
         enter_room(page)
         check("메시지 보임", "안녕" in page.inner_text("#msg-box"))
         check("방에 들어가면 안 읽은 수가 사라짐",
-              page.locator('#room-item--Room0001 span[style*="E53E3E"]').count() == 0)
+              page.locator('#room-item--Room0001 .badge').count() == 0)
         page.evaluate("""database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', type:'image',
             imageUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
             timestamp: Date.now()})""")
@@ -172,7 +172,7 @@ def main():
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         check("설치 이름이 Web Messenger", manifest["name"] == "Web Messenger" and manifest["short_name"] == "Web Messenger")
         check("페이지 제목·화면 제목·iPhone 홈 화면 이름이 Web Messenger",
-              "<title>Web Messenger</title>" in html and ">Web Messenger</h2>" in html
+              "<title>Web Messenger</title>" in html and ">Web Messenger</h1>" in html
               and 'apple-mobile-web-app-title" content="Web Messenger"' in html)
         old_names = [n for n in ("팀 메신저", "팀채팅", "Team Chat")
                      for f in ("index.html", "app.js", "firebase-messaging-sw.js", "manifest.json")
@@ -198,8 +198,10 @@ def main():
         enter_room(page)
         page.wait_for_timeout(300)
         check("사진 주소로 코드가 실행되지 않음", page.evaluate("window.__pwned") is None, str(page.evaluate("window.__pwned")))
-        for btn in page.locator("#msg-box button", has_text="답장").all():
-            btn.click()
+        for mid in page.evaluate("Array.from(document.querySelectorAll('#msg-box .msg-row[data-msg-id]')).map(r => r.dataset.msgId)"):
+            page.evaluate(f"openMessageActions({json.dumps(mid)})")
+            if page.locator("#msg-action-sheet .sheet-btn[data-act=reply]").count():
+                page.click("#msg-action-sheet .sheet-btn[data-act=reply]")
         page.wait_for_timeout(200)
         links = page.locator("#msg-box a[download]")
         hrefs = [links.nth(i).get_attribute("href") or "" for i in range(links.count())]
@@ -208,7 +210,7 @@ def main():
             page.wait_for_timeout(200)
         check("답장·파일 버튼을 눌러도 코드가 실행되지 않음", page.evaluate("window.__pwned") is None, str(page.evaluate("window.__pwned")))
         check("파일 링크에 javascript: 주소가 들어가지 않음", not any(h.strip().lower().startswith("javascript") for h in hrefs), str(hrefs))
-        page.locator("#msg--A0003 button", has_text="답장").click()
+        page.evaluate("openMessageActions('-A0003')"); page.click("#msg-action-sheet .sheet-btn[data-act=reply]")
         page.wait_for_timeout(100)
         reply = page.evaluate("document.getElementById('reply-preview-text') && document.getElementById('reply-preview-text').innerText")
         check("답장 미리보기에 원래 글자가 그대로 보임", reply and "window.__pwned='text'" in reply, str(reply))
@@ -225,8 +227,11 @@ def main():
             btn.click()
         page.evaluate("toggleAdminModal()")
         page.evaluate("switchSidebarTab('friends')"); page.wait_for_timeout(300)
+        for btn in page.locator("#friends-list button").all():
+            btn.click(); page.wait_for_timeout(150)
+            page.evaluate("backToRoomList(); switchSidebarTab('friends')"); page.wait_for_timeout(150)
         page.evaluate("window.confirm = () => false")
-        check("관리자 화면에서도 실행되지 않음", page.evaluate("window.__pwned") is None, str(page.evaluate("window.__pwned")))
+        check("관리자 화면·가족 목록에서도 실행되지 않음", page.evaluate("window.__pwned") is None, str(page.evaluate("window.__pwned")))
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
@@ -260,7 +265,7 @@ def main():
         ctx, page = new_page(browser)
         login(page, "tester3")
         item = page.inner_text("#room-item--Room0001")
-        red = page.locator('#room-item--Room0001 span[style*="E53E3E"]')
+        red = page.locator('#room-item--Room0001 .badge')
         check("들어오기 전 메시지는 안 읽은 수에 넣지 않음", red.count() == 1 and red.inner_text() == "1", item)
         enter_room(page)
         box = page.inner_text("#msg-box")
@@ -457,6 +462,95 @@ def main():
         d = page.evaluate("__fakeDump()")
         check("강퇴하면 연결 정보도 지움", "가짜조카" not in d["users"] and nu.get("authUid") not in d.get("authUsers", {}))
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+
+        print("[9] 새 디자인: 휴대폰 화면·설정·메뉴·길게 누르기")
+        db = seed()
+        for i, t in enumerate(["첫째 줄", "둘째 줄", "셋째 줄"]):
+            db["messages"]["-Room0001"][f"-A02{i}"] = {"senderId": "tester2", "senderName": "가짜아빠", "text": t, "timestamp": (NOW // 60000) * 60000 - 120000 + i}
+        db["messages"]["-Room0001"]["-A030"] = {"senderId": "tester1", "senderName": "가짜엄마", "text": "내 메시지", "timestamp": NOW - 50}
+        ctx, page = new_page(browser, db)
+        page.set_viewport_size({"width": 390, "height": 800})
+        login(page, "tester1")
+        sb = page.evaluate("(() => { const r = document.getElementById('main-sidebar').getBoundingClientRect(); return [r.width, getComputedStyle(document.getElementById('main-chat-content')).display]; })()")
+        check("휴대폰: 목록이 화면 전체 폭", sb[0] >= 389 and sb[1] == "none", str(sb))
+        check("휴대폰: 아래쪽 탭(대화·가족·설정) 보임", page.is_visible("#tab-btn-chats") and page.is_visible("#tab-btn-friends") and page.is_visible("#tab-btn-settings"))
+        enter_room(page)
+        check("휴대폰: 방에 들어가면 대화 화면만 보임", not page.is_visible("#main-sidebar") and page.is_visible("#msg-box") and page.is_visible(".back-btn"))
+        check("방 제목 아래 인원 수", page.inner_text("#chat-room-sub") == "3명", page.inner_text("#chat-room-sub"))
+        times = page.locator("#msg-box .msg-row.other .msg-time").count()
+        names = page.locator("#msg-box .msg-name").all_inner_texts()
+        check("같은 분에 연달아 보낸 메시지는 시간을 한 번만", page.locator("#msg--A022 .msg-time").count() == 1
+              and page.locator("#msg--A020 .msg-time").count() == 0 and page.locator("#msg--A021 .msg-time").count() == 0)
+        check("연달아 보낸 메시지는 이름도 한 번만", page.locator("#msg--A021 .msg-name").count() == 0 and page.locator("#msg--A020 .msg-name").count() + page.locator("#msg--A0001 .msg-name").count() >= 1)
+        # 길게 누르기(오른쪽 클릭) 메뉴
+        page.dispatch_event("#msg--A030 .bubble", "contextmenu")
+        page.wait_for_timeout(100)
+        check("내 메시지를 길게 누르면 답장·복사·삭제 메뉴", page.is_visible("#msg-action-sheet")
+              and page.locator("#msg-action-sheet .sheet-btn[data-act=delete]").count() == 1
+              and page.locator("#msg-action-sheet .sheet-btn[data-act=copy]").count() == 1)
+        page.click("#msg-action-sheet .sheet-btn[data-act=cancel]")
+        page.dispatch_event("#msg--A020 .bubble", "contextmenu"); page.wait_for_timeout(100)
+        check("남의 메시지 메뉴에는 삭제가 없음", page.locator("#msg-action-sheet .sheet-btn[data-act=delete]").count() == 0)
+        page.click("#msg-action-sheet .sheet-btn[data-act=reply]")
+        check("메뉴에서 답장 누르면 답장 표시", page.is_visible("#reply-preview-bar") and "첫째 줄" in page.inner_text("#reply-preview-bar"))
+        send(page, "답장 보내기")
+        d = page.evaluate("__fakeDump()")
+        replied = [m for m in d["messages"]["-Room0001"].values() if m.get("text") == "답장 보내기"]
+        check("답장이 원래 메시지와 연결되어 저장", bool(replied) and replied[0].get("replyTo", {}).get("id") == "-A020")
+        page.evaluate("window.confirm = () => true")
+        page.dispatch_event("#msg--A030 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=delete]")
+        page.wait_for_timeout(300)
+        check("메뉴에서 삭제하면 '삭제된 메시지'로 바뀜", "삭제된 메시지" in page.inner_text("#msg--A030"))
+        # ⋯ 메뉴
+        page.click("#chat-header-actions button[aria-label='메뉴']")
+        check("⋯ 메뉴에 초대·일정·나가기", page.is_visible("#chat-menu") and "대화상대 초대" in page.inner_text("#chat-menu") and "나가기" in page.inner_text("#chat-menu"))
+        page.click("#msg-box", position={"x": 50, "y": 50})
+        check("메뉴 밖을 누르면 닫힘", not page.is_visible("#chat-menu"))
+        page.click("#chat-header-actions button[aria-label='일정']")
+        check("일정 버튼으로 일정 화면 열림", page.is_visible("#schedule-modal"))
+        page.evaluate("toggleScheduleModal()")
+        page.click(".back-btn"); page.wait_for_timeout(200)
+        check("← 누르면 목록으로", page.is_visible("#main-sidebar") and not page.is_visible("#msg-box"))
+        # 설정 탭
+        page.click("#tab-btn-settings"); page.wait_for_timeout(200)
+        check("설정에 내 이름·아이디", page.inner_text("#settings-name") == "가짜엄마" and page.inner_text("#settings-id") == "@tester1")
+        check("일반 회원은 설정에 관리자 센터 없음", not page.is_visible("#settings-admin-row"))
+        base_fs = page.evaluate("parseFloat(getComputedStyle(document.querySelector('#settings-name')).fontSize)")
+        page.click("#font-size-control .seg-btn[data-font=large]"); page.wait_for_timeout(100)
+        big_fs = page.evaluate("parseFloat(getComputedStyle(document.querySelector('#settings-name')).fontSize)")
+        check("글자 크게: 글자가 커짐", big_fs > base_fs, f"{base_fs} -> {big_fs}")
+        page.click("#theme-control .seg-btn[data-theme=dark]"); page.wait_for_timeout(100)
+        bg = page.evaluate("getComputedStyle(document.getElementById('main-sidebar')).backgroundColor")
+        check("어둡게: 배경이 어두워짐", bg == "rgb(25, 29, 26)", bg)
+        page.reload(); page.wait_for_timeout(500)
+        check("글자 크기·밝기 설정은 다시 열어도 유지",
+              page.evaluate("document.documentElement.getAttribute('data-font')") == "large"
+              and page.evaluate("document.documentElement.getAttribute('data-theme')") == "dark")
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        ctx, page = new_page(browser)
+        page.set_viewport_size({"width": 390, "height": 800})
+        login(page, "boss")
+        page.click("#tab-btn-settings"); page.wait_for_timeout(200)
+        check("관리자는 설정에 관리자 센터 보임", page.is_visible("#settings-admin-row"))
+        page.click("#settings-admin-row"); page.wait_for_timeout(300)
+        check("설정에서 관리자 센터 열림", page.is_visible("#admin-modal"))
+        page.evaluate("toggleAdminModal()")
+        page.click("#tab-btn-friends"); page.wait_for_timeout(300)
+        check("가족 탭: 사람 목록과 대화 버튼", page.locator("#friends-list .person-item").count() == 3)
+        page.locator("#friends-list .person-item", has_text="가짜아빠").locator("button").click(); page.wait_for_timeout(400)
+        check("가족 탭에서 대화 누르면 1:1 대화방 열림", page.is_visible("#msg-box") and page.inner_text("#chat-room-title") == "가짜아빠")
+        ctx.close()
+
+        # 넓은 화면(컴퓨터)에서는 목록과 대화가 나란히
+        ctx, page = new_page(browser)
+        page.set_viewport_size({"width": 1280, "height": 800})
+        login(page, "tester1")
+        enter_room(page)
+        check("컴퓨터: 목록과 대화가 나란히 보임", page.is_visible("#main-sidebar") and page.is_visible("#msg-box"))
         ctx.close()
 
         # 일반 회원은 관리자 아님

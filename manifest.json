@@ -3,8 +3,8 @@
   "short_name": "Web Messenger",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#4B5563",
+  "background_color": "#F5F4EF",
+  "theme_color": "#2E7D57",
   "icons": [
     {
       "src": "icons/icon-192.png",

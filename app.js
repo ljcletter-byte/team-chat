@@ -399,13 +399,6 @@ async function tryCreateAuth(id, pw, remember) {
     }
 }
 
-async function linkAuthUid(id, uid) {
-    await database.ref().update({
-        [`users/${id}/authUid`]: uid,
-        [`authUsers/${uid}`]: id
-    });
-}
-
 async function signOutAuth() {
     if (!fbAuth) return;
     try { await fbAuth.signOut(); } catch (e) {}
@@ -424,52 +417,27 @@ async function handleLogin() {
     if (!isSafeKey(id)) return alert('존재하지 않는 아이디입니다.');
 
     try {
-        // 1) 정식 계정으로 먼저 로그인 시도
-        let authUid = await trySignInAuth(id, pw, remember);
+        // 1) 정식 계정(Firebase 로그인)으로 비밀번호 확인 — 3단계부터는 이것만 씁니다
+        const authUid = await trySignInAuth(id, pw, remember);
+        if (!authUid) return alert('아이디 또는 비밀번호가 맞지 않습니다.');
 
-        // 2) 회원 정보 읽기 (보안 규칙이 잠긴 뒤에는 연결된 정식 계정으로 로그인해야 읽을 수 있음)
+        // 2) 회원 정보 읽기 (보안 규칙: 연결된 정식 계정만 읽을 수 있음)
         let snapshot;
         try {
             snapshot = await database.ref('users/' + id).once('value');
         } catch (e) {
             if (e && e.code === 'PERMISSION_DENIED') {
-                if (authUid) {
-                    await signOutAuth();
-                    return alert('이 계정은 아직 보안 연결이 되지 않았습니다. 관리자에게 문의해 주세요.');
-                }
-                return alert('아이디 또는 비밀번호가 맞지 않습니다.');
+                await signOutAuth();
+                return alert('이 계정은 보안 연결이 되어 있지 않습니다. 관리자에게 문의해 주세요.');
             }
             throw e;
         }
-        if (!snapshot.exists()) {
-            if (authUid) await signOutAuth();
-            return alert('존재하지 않는 아이디입니다.');
-        }
-        const userData = snapshot.val();
+        const userData = snapshot.exists() ? snapshot.val() : null;
 
-        // 3) 확인: 이미 연결된 정식 계정이 맞거나, 기존 비밀번호 값이 맞아야 함
-        const linkedOk = !!authUid && userData.authUid === authUid;
-        const legacyOk = !!userData.password && userData.password === await sha256(pw);
-        if (!linkedOk && !legacyOk) {
-            if (authUid) await signOutAuth();
-            return alert('비밀번호가 일치하지 않습니다.');
-        }
-
-        // 4) 아직 연결 안 된 계정이면 지금 연결
-        if (!linkedOk) {
-            if (!authUid) {
-                const created = await tryCreateAuth(id, pw, remember);
-                if (created.uid) authUid = created.uid;
-                else console.warn('정식 계정 연결 보류:', created.error);
-            }
-            if (authUid && !userData.authUid) {
-                try {
-                    await linkAuthUid(id, authUid);
-                    userData.authUid = authUid;
-                } catch (e) {
-                    console.warn('정식 계정 연결 저장 실패:', e);
-                }
-            }
+        // 3) 이 아이디에 연결된 정식 계정이 맞는지 확인
+        if (!userData || userData.authUid !== authUid) {
+            await signOutAuth();
+            return alert('이 계정은 보안 연결이 되어 있지 않습니다. 관리자에게 문의해 주세요.');
         }
 
         clearOldRememberedLogin();
@@ -483,6 +451,12 @@ async function handleLogin() {
 // 로그인 성공 후 화면 전환 (직접 로그인·자동 로그인 공통)
 function completeLogin(userData, askNotification) {
     currentUser = { ...userData, groupId: userData.groupId || 'etc' };
+
+    // 🧹 3단계: 서버에 남아 있던 예전 비밀번호 값(SHA-256)은 로그인할 때 지웁니다
+    if (currentUser.password) {
+        delete currentUser.password;
+        database.ref(`users/${currentUser.id}/password`).remove().catch((e) => console.warn('예전 비밀번호 값 정리 실패:', e));
+    }
 
     const userDisplay = document.getElementById('current-user-display');
     if (userDisplay) userDisplay.innerText = `${currentUser.name} 님`;
@@ -647,7 +621,7 @@ async function handleRegisterWithCode() {
         if (!inviteSnap.exists() || inviteSnap.val().isUsed) return alert('유효하지 않거나 이미 사용된 초대 코드입니다.');
         const assignedGroup = inviteSnap.val().groupId || 'etc';
 
-        // 정식 계정 만들기 (1단계: 정식 로그인이 꺼져 있으면 기존 방식으로만 가입)
+        // 정식 계정 만들기 (비밀번호는 Firebase 로그인에만 보관하고 데이터베이스에는 저장하지 않음)
         let created = await tryCreateAuth(id, pw, false);
         if (created.error === 'auth/email-already-in-use') {
             // 앞서 가입하다 중간에 멈춘 경우: 같은 비밀번호로 들어가지고, 아직 아무 아이디에도 연결 안 된 계정이면 이어서 씀
@@ -665,26 +639,27 @@ async function handleRegisterWithCode() {
             }
             created = { uid };
         }
-        if (created.error) console.warn('정식 계정 만들기 보류:', created.error);
+        if (created.error || !created.uid) {
+            console.warn('정식 계정 만들기 실패:', created.error);
+            return alert('지금은 가입할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의해 주세요.');
+        }
 
-        const hashedPassword = await sha256(pw);
         const newUser = {
             id: id,
             name: name,
-            password: hashedPassword,
             role: 'member',
             groupId: assignedGroup,
             createdAt: Date.now(),
             inviteCode: inviteCode
         };
-        if (created.uid) newUser.authUid = created.uid;
+        newUser.authUid = created.uid;
 
         const updates = {
             [`users/${id}`]: newUser,
             [`invites/${inviteCode}/isUsed`]: true,
             [`invites/${inviteCode}/usedBy`]: id
         };
-        if (created.uid) updates[`authUsers/${created.uid}`] = id;
+        updates[`authUsers/${created.uid}`] = id;
         try {
             await database.ref().update(updates);
         } catch (e) {
@@ -1872,23 +1847,20 @@ async function handleChangePassword() {
     if (newPw.length < 4) return alert("비밀번호는 최소 4자리 이상이어야 합니다.");
 
     try {
-        // 정식 계정이 연결되어 있으면 정식 계정 비밀번호부터 바꿈 (둘이 어긋나지 않도록)
+        // 비밀번호는 정식 계정(Firebase 로그인)에만 있습니다
         const authUser = fbAuth && fbAuth.currentUser;
-        if (authUser && currentUser.authUid && authUser.uid === currentUser.authUid) {
-            try {
-                await authUser.updatePassword(authPasswordFor(newPw));
-            } catch (e) {
-                if (e && e.code === 'auth/requires-recent-login') {
-                    return alert("보안을 위해 로그아웃 후 다시 로그인한 다음, 바로 비밀번호를 바꿔 주세요.");
-                }
-                console.error("정식 계정 비밀번호 변경 오류:", e);
-                return alert("비밀번호 변경 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.");
-            }
+        if (!authUser || authUser.uid !== currentUser.authUid) {
+            return alert("보안을 위해 로그아웃 후 다시 로그인한 다음, 바로 비밀번호를 바꿔 주세요.");
         }
-
-        const hashedPw = await sha256(newPw);
-        await database.ref(`users/${currentUser.id}`).update({ password: hashedPw });
-        currentUser.password = hashedPw;
+        try {
+            await authUser.updatePassword(authPasswordFor(newPw));
+        } catch (e) {
+            if (e && e.code === 'auth/requires-recent-login') {
+                return alert("보안을 위해 로그아웃 후 다시 로그인한 다음, 바로 비밀번호를 바꿔 주세요.");
+            }
+            console.error("비밀번호 변경 오류:", e);
+            return alert("비밀번호 변경 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.");
+        }
 
         alert("비밀번호가 성공적으로 변경되었습니다!");
         toggleChangePwModal();
@@ -1943,16 +1915,32 @@ function loadAdminUsersList() {
         listEl.innerHTML = '';
         if (!snapshot.exists()) return;
 
-        // 🔐 정식 계정 연결 현황 (모두 연결되면 2단계 보안 규칙으로 넘어갈 수 있음)
-        let total = 0, linked = 0;
-        snapshot.forEach((child) => { total++; if ((child.val() || {}).authUid) linked++; });
+        // 🔐 보안 계정 연결 현황과 예전 비밀번호 값 정리 현황
+        let total = 0, linked = 0, legacyLeft = 0;
+        snapshot.forEach((child) => {
+            const u = child.val() || {};
+            total++;
+            if (u.authUid) linked++;
+            if (u.password) legacyLeft++;
+        });
+        const allGood = linked === total && legacyLeft === 0;
         const summary = document.createElement('div');
         summary.id = 'admin-auth-summary';
-        summary.style = `margin-bottom:8px; padding:8px 10px; border-radius:8px; font-size:12px; ${linked === total ? 'background:var(--accent-soft); color:var(--accent-text);' : 'background:var(--warn-soft); color:var(--warn-text);'}`;
-        summary.innerText = linked === total
-            ? `🔐 모든 회원(${total}명)이 보안 계정에 연결되었습니다.`
-            : `🔐 보안 계정 연결: ${linked}/${total}명 — 아직인 분은 앱에서 한 번 로그인하시면 연결됩니다.`;
+        summary.style = `margin-bottom:8px; padding:8px 10px; border-radius:8px; font-size:.8125rem; line-height:1.5; ${allGood ? 'background:var(--accent-soft); color:var(--accent-text);' : 'background:var(--warn-soft); color:var(--warn-text);'}`;
+        const lines = [];
+        lines.push(linked === total ? `🔐 모든 회원(${total}명)이 보안 계정에 연결되어 있습니다.` : `🔐 보안 계정 연결: ${linked}/${total}명 (연결 안 된 분은 관리자에게 문의 필요)`);
+        lines.push(legacyLeft === 0 ? '🧹 예전 비밀번호 값이 모두 정리되었습니다.' : `🧹 예전 비밀번호 값이 ${legacyLeft}명 남아 있습니다. 다음 로그인 때 자동으로 지워지며, 아래 버튼으로 지금 지울 수도 있습니다.`);
+        summary.innerText = lines.join('\n');
         listEl.appendChild(summary);
+        if (legacyLeft > 0) {
+            const btn = document.createElement('button');
+            btn.id = 'admin-clean-legacy-btn';
+            btn.className = 'btn btn-soft btn-sm';
+            btn.style.marginBottom = '8px';
+            btn.innerText = `예전 비밀번호 값 ${legacyLeft}개 지금 지우기`;
+            btn.onclick = adminCleanLegacyPasswords;
+            listEl.appendChild(btn);
+        }
 
         snapshot.forEach((child) => {
             const user = child.val();
@@ -1986,6 +1974,27 @@ function loadAdminUsersList() {
             listEl.appendChild(item);
         });
     });
+}
+
+// 🧹 관리자: 남아 있는 예전 비밀번호 값(users/{아이디}/password)을 한 번에 지움
+async function adminCleanLegacyPasswords() {
+    if (!currentUser || !checkIsAdmin(currentUser)) return alert("권한이 없습니다.");
+    if (!confirm("남아 있는 예전 비밀번호 값을 모두 지울까요?\n로그인에는 영향이 없습니다.")) return;
+    try {
+        const snap = await database.ref('users').once('value');
+        const updates = {};
+        snap.forEach((child) => {
+            const u = child.val() || {};
+            if (u.password && isSafeKey(child.key)) updates[`users/${child.key}/password`] = null;
+        });
+        const count = Object.keys(updates).length;
+        if (count > 0) await database.ref().update(updates);
+        alert(`예전 비밀번호 값 ${count}개를 지웠습니다.`);
+        loadAdminUsersList();
+    } catch (e) {
+        console.error("예전 비밀번호 값 정리 오류:", e);
+        alert("정리 중 오류가 발생했습니다.");
+    }
 }
 
 async function adminKickUser(targetUserId, targetUserName) {

@@ -45,19 +45,20 @@
 
 ## 로그인과 권한 (함부로 바꾸지 마세요)
 
-- 원래는 Firebase 로그인 없이 직접 만든 아이디/비밀번호 방식이었고(users/{아이디}/password = 비밀번호 SHA-256 값), 2026-11-25부터 Firebase 로그인
-  (Authentication, 이메일/비밀번호)으로 옮기는 중입니다. 3단계 계획: 1) 로그인할 때 정식 계정을 자동으로 만들어 연결(완료)
-  2) 모두 연결되면 보안 규칙을 "로그인한 회원만"으로 교체(사용자가 콘솔에 붙여 넣음) 3) users/{아이디}/password 값 삭제.
+- 로그인은 Firebase 로그인(Authentication, 이메일/비밀번호)만 씁니다. 옮긴 과정: 1) 2026-11-25 로그인할 때 정식 계정 자동 연결
+  2) 2026-12-01 보안 규칙 게시 3) 2026-12-01 예전 비밀번호 값(users/{아이디}/password, SHA-256) 정리 — 로그인에서 비교하지 않음.
 - 정식 계정: 이메일은 authEmailFor(id) = "u" + sha256('wm-id:'+아이디) 앞 40자 + "@my-team-chat-2712e.firebaseapp.com"(메일은 보내지 않음),
   비밀번호는 authPasswordFor(pw) = 'wm1:' + 비밀번호(Firebase 6자 이상 조건 때문). 연결은 users/{아이디}/authUid 와 authUsers/{uid} = 아이디.
-- handleLogin: 정식 계정 로그인 시도 → users/{아이디} 읽기 → (연결된 uid가 맞음) 또는 (기존 비밀번호 값이 맞음)이면 통과 →
-  아직 연결 전이면 정식 계정을 만들어 연결. 정식 로그인이 콘솔에서 꺼져 있거나 실패해도 1단계에서는 기존 방식으로 로그인됩니다.
-  남이 같은 이메일로 먼저 만든 정식 계정은 연결하지 않습니다(그 비밀번호로는 로그인도 안 됨).
-- 가입(handleRegisterWithCode)은 정식 계정을 먼저 만들고 users/{아이디}(inviteCode 포함)·authUsers·invites 사용 처리를 한 번에 씁니다. 가입에는 초대 코드가 필요합니다.
+  비밀번호는 Firebase 로그인에만 있고 데이터베이스에는 저장하지 않습니다.
+- handleLogin: 정식 계정 로그인 → 실패하면 "아이디 또는 비밀번호가 맞지 않습니다" → users/{아이디} 읽기 → authUid가 그 uid와 같아야 통과
+  (아니면 "보안 연결이 되어 있지 않습니다. 관리자에게 문의"). 예전 비밀번호로 들어가는 길·자동 연결은 없앴습니다.
+- completeLogin: users/{아이디}/password가 남아 있으면 지웁니다(본인 쓰기 허용 규칙). 관리자 회원 탭에 남은 수와 "지금 지우기" 버튼(adminCleanLegacyPasswords).
+- 가입(handleRegisterWithCode): 초대 코드 확인(invites/{코드}는 누구나 읽기) → 정식 계정 만들기(실패하면 가입 중단; 'email-already-in-use'이면
+  같은 비밀번호로 들어가지고 아직 연결 안 된 계정일 때만 이어 씀) → users/{아이디}(inviteCode 포함, password 없음)·authUsers·invites 사용 처리를 한 번에 씀.
 - "로그인 상태 유지": 체크하면 Firebase 로그인 상태를 기기에 저장(Persistence.LOCAL), 안 하면 NONE(새로고침·앱 종료 시 로그아웃).
   앱을 열 때 tryAutoLogin이 authUsers/{uid} → users/{아이디}.authUid 를 확인해 들어갑니다. 예전 방식으로 저장된 값('teamchat.rememberLogin')은 지우고
   "한 번만 다시 입력" 안내를 띄웁니다. 로그아웃 때 정식 로그인도 로그아웃합니다.
-- 비밀번호 변경은 정식 계정 비밀번호를 먼저 바꾸고 기존 값도 바꿉니다. 'auth/requires-recent-login'이면 둘 다 바꾸지 않고 다시 로그인 안내.
+- 비밀번호 변경은 정식 계정 비밀번호(updatePassword)만 바꿉니다. 'auth/requires-recent-login'이면 다시 로그인 안내.
 - 관리자 강퇴는 users/{아이디}와 authUsers/{uid}를 지웁니다(정식 계정 자체는 콘솔에서만 지울 수 있음). 관리자 회원 탭에 연결 현황(🔐연결됨/⏳미연결)이 나옵니다.
 - 2026-12-01부터 서버 쪽 보안 규칙(database.rules.json)이 권한을 지킵니다. 화면 코드의 관리자 확인(checkIsAdmin)은 버튼 표시용입니다.
   (예전 기록) 2026-11-25 사용자가 보여 준 실제 규칙: 루트와 admin_meta·users·invites·friends·user_rooms·rooms·kakao_style 모두 ".read": true, ".write": true
@@ -65,7 +66,7 @@
 - 2단계 보안 규칙은 저장소의 database.rules.json 입니다(2026-12-01 작성, 사용자가 콘솔 Realtime Database → 규칙에 붙여 넣어 게시).
   요지: "회원" = 로그인했고 authUsers/{uid} → users/{아이디}.authUid 가 서로 맞는 사람. 회원만 users·rooms 읽기,
   messages/{방}은 그 방 사람(members 또는 membersInfo)과 관리자만, 글은 내 아이디(또는 system)로만, 남의 메시지 수정 불가,
-  방 삭제는 만든 사람·관리자, users/{아이디}는 관리자만 쓰고 본인은 password·fcmToken·pushToken만, 초대 코드는 관리자만 만들고
+  방 삭제는 만든 사람·관리자, users/{아이디}는 관리자만 쓰고 본인은 password(이제는 지우기용)·fcmToken·pushToken만, 초대 코드는 관리자만 만들고
   invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
   관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
   잠근 뒤에는 연결 안 된 계정이 로그인할 수 없고(연결도 불가), 되돌리려면 콘솔에서 예전 규칙(전부 true)으로 다시 게시하면 됩니다.
@@ -74,7 +75,8 @@
 
 ## 데이터 (Realtime Database)
 
-- users/{아이디}: id, name, password(SHA-256 값), role, groupId, createdAt, fcmToken(푸시 토큰), authUid(정식 계정 uid), inviteCode(2026-11-25 이후 가입자).
+- users/{아이디}: id, name, role, groupId, createdAt, fcmToken(푸시 토큰), authUid(정식 계정 uid), inviteCode(2026-11-25 이후 가입자).
+  password(예전 SHA-256 값)는 3단계에서 정리 중 — 로그인 때·관리자 버튼으로 지워짐.
 - authUsers/{uid}: 아이디 (정식 계정 → 아이디 연결, 보안 규칙에서 쓰기 위함)
   pushToken도 있을 수 있으나 그것을 쓰는 requestPushNotificationPermission은 어디에서도 부르지 않습니다.
 - rooms/{방ID}: title, createdBy, creatorName, createdAt, lastMessage, lastTimestamp, isDirect(1:1 대화),
@@ -103,13 +105,10 @@
 
 ## 알려진 문제 (코드를 읽어서 본 것 — 사용자가 고치라고 하면 진행)
 
-1. 로그인·권한 구조: 보안 규칙이 전부 열려 있어 누구나 데이터베이스를 읽고 쓸 수 있습니다(가장 급함).
-   2026-11-23 공용 가입 코드 제거, 'admin'·경로 글자가 든 아이디 가입 차단. checkIsAdmin의 "아이디에 admin 포함" 조건은 기존 관리자 계정 때문에 남겨 둠.
-   2026-11-25 1단계(정식 계정 자동 연결) 배포. 사용자가 콘솔에서 이메일/비밀번호 로그인을 켜야 연결이 시작됩니다.
-   2026-12-01 2단계 준비 완료: database.rules.json 작성, 잠긴 상태에서도 가입·로그인·나가기가 되도록 앱 수정, 시험 통과.
-   2026-12-01 사용자가 콘솔에 게시했고, 휴대폰에서 로그인·방 열기·메시지 보내기·가족 탭이 잘 된다고 확인함(지금 실제 규칙 = database.rules.json).
-   다음: 3단계(users/{아이디}/password 값 삭제, 로그인에서 기존 비밀번호 값 비교 제거).
-   비밀번호 값이 공개되어 있었으므로, 같은 비밀번호를 다른 곳에 쓰는 가족은 그쪽 비밀번호를 바꾸도록 안내함.
+1. (해결) 로그인·권한: 2026-11-23~12-01에 공용 가입 코드 제거 → 정식 계정 연결 → 보안 규칙 게시(사용자 확인) → 예전 비밀번호 값 정리까지 마침.
+   남은 선택 사항: 예전 값이 모두 지워지면 database.rules.json의 users/$userId/password 규칙을 "지우기만 허용"(&& !newData.exists())으로
+   좁힐 수 있음(사용자가 콘솔에 다시 게시해야 함, 급하지 않음). checkIsAdmin과 규칙의 "아이디에 admin 포함" 관리자 조건은 기존 계정 때문에 유지.
+   예전에 비밀번호 값이 공개되어 있었으므로, 같은 비밀번호를 다른 곳에 쓰는 가족은 그쪽 비밀번호를 바꾸도록 안내함.
 
 ## 시험 방법
 
@@ -121,7 +120,8 @@
   __FAKE_AUTH_DISABLED__ / __FAKE_AUTH_REQUIRE_RECENT__ 로 오류 상황 재현). 가짜 DB도 새로고침 사이에 이어지도록 localStorage('__fakeDB')에 보관합니다.
 - tests/rules-engine.js: database.rules.json을 흉내 내 검사하는 작은 검사기(공식 에뮬레이터 아님 — 이 환경에서는 storage.googleapis.com이 막혀
   공식 에뮬레이터를 받을 수 없었음). new_page(..., rules=True, accounts=...)로 열면 가짜 DB가 규칙대로 읽기·쓰기를 거절합니다(오류 code PERMISSION_DENIED).
-  linked_seed()는 모두 정식 계정에 연결된 가짜 데이터를 만듭니다.
+  seed()는 실제처럼 모두 정식 계정에 연결된(예전 password 값도 남은) 가짜 데이터, raw_seed()는 연결 전 데이터입니다.
+  new_page는 db에서 authUid가 있는 사람마다 가짜 정식 계정(비밀번호 PW)을 자동으로 만듭니다(accounts_for).
 - 알림 권한·서비스 워커 등록·alert/confirm·소리는 시험에서 가짜로 처리합니다. 서비스 워커는 tests/sw_test.js가 node로 따로 시험합니다.
 - 시험 데이터는 모두 가짜 이름·가짜 대화로 만듭니다(가짜 메시지 키는 실제 push 키보다 앞서도록 -A로 시작).
 - 고칠 때마다 이 시험을 돌리고, 새로 고친 내용에 맞는 시험을 함께 추가합니다.
@@ -142,3 +142,4 @@
   다크 모드, 메시지 묶어 보이기, 길게 눌러 답장·복사·삭제, ⋯ 메뉴, 가족 앱 문구. 시험 104개.
 - 2026-12-01 보안 2단계 준비: database.rules.json, 잠긴 DB에서의 가입·로그인 안내·방 나가기(한 번에 쓰기) 수정, 규칙 흉내 검사기와 잠금 시험. 시험 162개.
 - 2026-12-01 사용자가 보안 규칙을 콘솔에 게시, 휴대폰에서 정상 동작 확인.
+- 2026-12-01 보안 3단계: 정식 계정으로만 로그인, 예전 비밀번호 값은 로그인 때 자동 삭제·관리자 일괄 정리, 가입·비밀번호 변경 때 저장 안 함. 시험 159개.

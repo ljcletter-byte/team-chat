@@ -24,6 +24,16 @@ NOW = int(time.time() * 1000)
 
 # ---- 가짜 데이터 (실제 사람·대화 아님) ----
 def seed():
+    """가짜 가족 데이터. 지금 실제처럼 모두 정식 계정에 연결되어 있고, 예전 비밀번호 값(password)도 아직 남아 있는 상태"""
+    db = raw_seed()
+    db["authUsers"] = {}
+    for uid_name, u in db["users"].items():
+        u["authUid"] = "uid" + uid_name
+        db["authUsers"]["uid" + uid_name] = uid_name
+    return db
+
+
+def raw_seed():
     def user(uid, name, group, role="member"):
         return {"id": uid, "name": name, "password": PW_HASH, "role": role, "groupId": group, "createdAt": NOW - 9_000_000}
     return {
@@ -84,22 +94,24 @@ def auth_email(uid_name):
     return "u" + hashlib.sha256(("wm-id:" + uid_name).encode()).hexdigest()[:40] + "@my-team-chat-2712e.firebaseapp.com"
 
 
+def accounts_for(db):
+    """db에서 정식 계정에 연결된 사람마다 가짜 정식 계정(비밀번호 PW)을 만듭니다"""
+    return {auth_email(k): {"uid": u["authUid"], "password": "wm1:" + PW}
+            for k, u in db.get("users", {}).items() if u.get("authUid")}
+
+
 def linked_seed():
-    """모두 정식 계정에 연결된(2단계 이후) 가짜 데이터와 가짜 정식 계정"""
     db = seed()
-    db["authUsers"] = {}
-    accounts = {}
-    for uid_name, u in db["users"].items():
-        uid = "uid" + uid_name
-        u["authUid"] = uid
-        db["authUsers"][uid] = uid_name
-        accounts[auth_email(uid_name)] = {"uid": uid, "password": "wm1:" + PW}
-    return db, accounts
+    return db, accounts_for(db)
 
 
 def new_page(browser, db=None, rules=False, accounts=None):
     ctx = browser.new_context(service_workers="block", viewport={"width": 1000, "height": 720})
-    db_json = json.dumps(db if db is not None else seed(), ensure_ascii=False)
+    if db is None:
+        db = seed()
+    if accounts is None:
+        accounts = accounts_for(db)
+    db_json = json.dumps(db, ensure_ascii=False)
     extra = ""
     if rules:
         extra += f"\nwindow.__FAKE_RULES__ = {json.dumps(RULES)};"
@@ -161,7 +173,7 @@ def main():
         page.goto(BASE)
         page.fill("#login-id", "tester1"); page.fill("#login-pw", "wrong")
         page.evaluate("handleLogin()"); page.wait_for_timeout(200)
-        check("틀린 비밀번호는 거절", any("일치하지" in a for a in page.evaluate("window.__alerts")))
+        check("틀린 비밀번호는 거절", any("맞지 않" in a for a in page.evaluate("window.__alerts")))
         login(page, "tester1")
         check("로그인 후 이름 표시", "가짜엄마" in page.inner_text("#current-user-display"))
         check("방 목록에 가족방 표시", page.locator("#room-item--Room0001").count() == 1)
@@ -345,7 +357,8 @@ def main():
 
         # 예전부터 있던 'admin' 아이디 관리자 계정은 그대로 관리자
         db = seed()
-        db["users"]["familyadmin"] = {"id": "familyadmin", "name": "가짜옛관리자", "password": PW_HASH, "groupId": "family", "createdAt": NOW}
+        db["users"]["familyadmin"] = {"id": "familyadmin", "name": "가짜옛관리자", "password": PW_HASH, "groupId": "family", "createdAt": NOW, "authUid": "uidfamilyadmin"}
+        db["authUsers"]["uidfamilyadmin"] = "familyadmin"
         ctx, page = new_page(browser, db)
         login(page, "familyadmin")
         page.evaluate("openSettingsOrAdmin()"); page.wait_for_timeout(300)
@@ -355,7 +368,7 @@ def main():
         check("관리자가 초대 코드를 만들 수 있음", len(codes) == 1 and codes[0].startswith("INV-") and len(codes[0]) == 14, str(codes))
         ctx.close()
 
-        print("[8] 정식 로그인 연결과 로그인 상태 유지")
+        print("[8] 보안 3단계: 정식 계정으로만 로그인, 예전 비밀번호 값 정리")
 
         def fresh_login(page, uid, pw=PW, remember=False):
             page.fill("#login-id", uid); page.fill("#login-pw", pw)
@@ -367,62 +380,54 @@ def main():
         def logout(page):
             page.evaluate("window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
 
+        def acc_pw(page, uid_name):
+            return page.evaluate("__fakeAuthAccounts()")[auth_email(uid_name)]["password"]
+
         ctx, page = new_page(browser)
         page.goto(BASE); page.wait_for_timeout(300)
+        check("처음엔 서버에 예전 비밀번호 값이 있음(시험 준비 확인)", page.evaluate("__fakeDump()")["users"]["tester1"].get("password") == PW_HASH)
         fresh_login(page, "tester1", remember=True)
-        check("기존 계정으로 로그인됨", page.is_visible("#main-layout"))
+        check("정식 계정으로 로그인됨", page.is_visible("#main-layout"))
+        page.wait_for_timeout(200)
         d = page.evaluate("__fakeDump()")
-        uid = d["users"]["tester1"].get("authUid")
-        check("로그인하면 정식 계정이 만들어져 연결됨", bool(uid) and d.get("authUsers", {}).get(uid) == "tester1", str(uid))
-        check("기존 대화·정보는 그대로", d["users"]["tester1"]["name"] == "가짜엄마" and d["users"]["tester1"]["password"] == PW_HASH)
-        emails = list(page.evaluate("__fakeAuthAccounts()").keys())
-        check("정식 계정 이메일은 내부용 주소(아이디가 그대로 드러나지 않음)",
-              len(emails) == 1 and emails[0].endswith("@my-team-chat-2712e.firebaseapp.com") and "tester1" not in emails[0], str(emails))
+        check("로그인하면 그 사람의 예전 비밀번호 값이 지워짐", "password" not in d["users"]["tester1"] and d["users"]["tester2"].get("password") == PW_HASH)
+        check("기존 정보·연결은 그대로", d["users"]["tester1"]["name"] == "가짜엄마" and d["users"]["tester1"]["authUid"] == "uidtester1")
         ls = page.evaluate("JSON.stringify(Object.keys(localStorage).filter(k => !k.startsWith('__fake')).map(k => [k, localStorage.getItem(k)]))")
-        check("이 기기에 비밀번호 값을 저장하지 않음", PW_HASH not in ls and "teamchat.rememberLogin" not in ls)
+        check("이 기기에 비밀번호 값을 저장하지 않음", PW_HASH not in ls and PW not in ls)
         page.reload(); page.wait_for_timeout(800)
         check("체크했으면 앱을 다시 열 때 자동 로그인", page.is_visible("#main-layout") and "가짜엄마" in page.inner_text("#current-user-display"))
-        page.wait_for_timeout(300)
-        check("자동 로그인 후 방 목록 보임", page.locator("#room-item--Room0001").count() == 1)
         logout(page)
         page.reload(); page.wait_for_timeout(800)
         check("로그아웃하면 자동 로그인 해제", page.is_visible("#login-screen") and not page.is_visible("#main-layout"))
-        calls_before = page.evaluate("window.__fakeStats.authCalls || 0")
         fresh_login(page, "tester1")
-        check("두 번째부터는 정식 계정으로 로그인", page.is_visible("#main-layout")
-              and page.evaluate("window.__fakeStats.authCalls") > calls_before
-              and page.evaluate("firebase.auth().currentUser && firebase.auth().currentUser.uid") == uid)
-        check("연결은 한 번만 (계정이 두 개 생기지 않음)", len(page.evaluate("__fakeAuthAccounts()")) == 1)
         page.reload(); page.wait_for_timeout(800)
         check("체크하지 않으면 새로고침 때 다시 로그인 필요", page.is_visible("#login-screen"))
         fresh_login(page, "tester1", pw="wrongpw")
-        check("틀린 비밀번호는 거절", page.is_visible("#login-screen")
+        check("틀린 비밀번호는 거절", page.is_visible("#login-screen") and "맞지 않" in page.evaluate("window.__alerts")[-1]
               and page.evaluate("firebase.auth().currentUser") is None)
-        # 비밀번호 변경: 정식 계정과 기존 값 모두 바뀜
+        fresh_login(page, "nobody", pw="whatever")
+        check("없는 아이디도 같은 안내", page.is_visible("#login-screen") and "맞지 않" in page.evaluate("window.__alerts")[-1])
+        # 비밀번호 변경: 정식 계정만 바뀌고 데이터베이스에는 저장 안 함
         fresh_login(page, "tester1")
         page.evaluate("toggleChangePwModal()")
         page.fill("#new-password-input", "newpass99"); page.fill("#new-password-confirm", "newpass99")
         page.evaluate("handleChangePassword()"); page.wait_for_timeout(300)
-        new_hash = hashlib.sha256(b"newpass99").hexdigest()
-        check("비밀번호 변경: 기존 값도 새 값으로", page.evaluate("__fakeDump()")["users"]["tester1"]["password"] == new_hash)
-        check("비밀번호 변경: 정식 계정도 새 비밀번호로",
-              list(page.evaluate("__fakeAuthAccounts()").values())[0]["password"] == "wm1:newpass99")
+        check("비밀번호 변경: 정식 계정 비밀번호가 바뀜", acc_pw(page, "tester1") == "wm1:newpass99")
+        check("비밀번호 변경: 데이터베이스에는 비밀번호 값을 저장하지 않음", "password" not in page.evaluate("__fakeDump()")["users"]["tester1"])
         logout(page)
         fresh_login(page, "tester1", pw=PW)
         check("예전 비밀번호로는 로그인 안 됨", page.is_visible("#login-screen"))
         fresh_login(page, "tester1", pw="newpass99")
         check("새 비밀번호로 로그인됨", page.is_visible("#main-layout"))
-        # 오래된 로그인이라 정식 계정 비밀번호를 못 바꾸면, 둘 다 바꾸지 않음
         page.evaluate("window.__FAKE_AUTH_REQUIRE_RECENT__ = true; toggleChangePwModal()")
         page.fill("#new-password-input", "another77"); page.fill("#new-password-confirm", "another77")
         page.evaluate("handleChangePassword()"); page.wait_for_timeout(300)
         check("다시 로그인이 필요하면 안내하고 비밀번호를 바꾸지 않음",
-              "다시 로그인" in page.evaluate("window.__alerts")[-1]
-              and page.evaluate("__fakeDump()")["users"]["tester1"]["password"] == new_hash)
+              "다시 로그인" in page.evaluate("window.__alerts")[-1] and acc_pw(page, "tester1") == "wm1:newpass99")
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
-        # 예전 방식으로 "로그인 상태 유지"를 해 둔 기기
+        # 예전 방식으로 "로그인 상태 유지"를 해 둔 기기 → 한 번만 다시 입력
         ctx, page = new_page(browser)
         page.goto(BASE)
         page.evaluate(f"localStorage.setItem('teamchat.rememberLogin', JSON.stringify({{id:'tester2', h:'{PW_HASH}'}}))")
@@ -432,36 +437,23 @@ def main():
         check("예전 기기: 아이디는 미리 채워 두고 저장된 값은 삭제",
               page.input_value("#login-id") == "tester2" and page.evaluate("localStorage.getItem('teamchat.rememberLogin')") is None)
         page.fill("#login-pw", PW); page.evaluate("handleLogin()"); page.wait_for_timeout(400)
-        check("예전 기기: 다시 로그인하면 연결되고 안내 사라짐",
-              page.is_visible("#main-layout") and bool(page.evaluate("__fakeDump()")["users"]["tester2"].get("authUid")))
         page.reload(); page.wait_for_timeout(800)
-        check("예전 기기: 그다음부터 자동 로그인", page.is_visible("#main-layout"))
+        check("예전 기기: 다시 로그인하면 그다음부터 자동 로그인", page.is_visible("#main-layout"))
         ctx.close()
 
-        # 정식 로그인이 아직 꺼져 있어도(콘솔 설정 전) 기존 방식으로 로그인됨
-        ctx, page = new_page(browser)
-        page.add_init_script("window.__FAKE_AUTH_DISABLED__ = true;")
+        # 연결 안 된 계정·정식 로그인이 막힌 경우
+        db = seed()
+        db["users"]["oldie"] = {"id": "oldie", "name": "가짜옛회원", "password": PW_HASH, "role": "member", "groupId": "family", "createdAt": NOW}
+        ctx, page = new_page(browser, db)
         page.goto(BASE); page.wait_for_timeout(300)
+        fresh_login(page, "oldie")
+        check("연결 안 된 계정은 예전 비밀번호로 로그인 안 됨", page.is_visible("#login-screen"))
+        page.evaluate("window.__FAKE_AUTH_DISABLED__ = true")
         fresh_login(page, "tester1")
-        check("정식 로그인이 꺼져 있어도 로그인됨(연결은 보류)", page.is_visible("#main-layout")
-              and not page.evaluate("__fakeDump()")["users"]["tester1"].get("authUid"))
-        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        check("정식 로그인이 막히면 로그인 안 됨(예전 방식으로 우회 없음)", page.is_visible("#login-screen"))
         ctx.close()
 
-        # 다른 사람이 먼저 같은 이메일의 정식 계정을 만들어 둔 경우
-        ctx, page = new_page(browser)
-        page.goto(BASE); page.wait_for_timeout(300)
-        page.evaluate("authEmailFor('tester2').then(e => firebase.auth().createUserWithEmailAndPassword(e, 'wm1:hacker1')).then(() => firebase.auth().signOut())")
-        page.wait_for_timeout(200)
-        fresh_login(page, "tester2", pw="hacker1")
-        check("남이 만든 정식 계정 비밀번호로는 로그인 안 됨", page.is_visible("#login-screen")
-              and not page.evaluate("__fakeDump()")["users"]["tester2"].get("authUid"))
-        fresh_login(page, "tester2", pw=PW)
-        check("본인은 기존 비밀번호로 계속 로그인됨(연결은 안 됨)", page.is_visible("#main-layout")
-              and not page.evaluate("__fakeDump()")["users"]["tester2"].get("authUid"))
-        ctx.close()
-
-        # 새 가입은 처음부터 연결 + 관리자 화면 현황 + 강퇴 시 연결 정리
+        # 새 가입은 비밀번호 값 없이 + 관리자 화면 현황 + 일괄 정리 + 강퇴
         db = seed()
         db["invites"] = {"INV-FAKE0009": {"code": "INV-FAKE0009", "groupId": "family", "createdBy": "boss", "createdAt": NOW, "isUsed": False}}
         ctx, page = new_page(browser, db)
@@ -470,23 +462,26 @@ def main():
         page.evaluate("handleRegisterWithCode()"); page.wait_for_timeout(400)
         d = page.evaluate("__fakeDump()")
         nu = d["users"].get("가짜조카", {})
-        check("새 가입(한글 아이디, 4자리 비밀번호)도 정식 계정에 바로 연결",
-              bool(nu.get("authUid")) and d.get("authUsers", {}).get(nu.get("authUid")) == "가짜조카", str(nu))
-        check("가입 후에는 로그아웃 상태", page.evaluate("firebase.auth().currentUser") is None)
+        check("새 가입: 정식 계정에 연결되고 비밀번호 값은 저장 안 함",
+              bool(nu.get("authUid")) and d.get("authUsers", {}).get(nu.get("authUid")) == "가짜조카" and "password" not in nu, str(nu))
+        page.evaluate("switchScreen('login-screen')")
         fresh_login(page, "가짜조카", pw="abcd")
         check("새 가입자 로그인", page.is_visible("#main-layout"))
         logout(page)
         fresh_login(page, "boss")
         page.evaluate("toggleAdminModal()"); page.wait_for_timeout(400)
         summary = page.inner_text("#admin-auth-summary")
-        check("관리자 화면에 연결 현황 표시", "2/5" in summary, summary)
-        check("회원마다 연결 표시", page.locator("#admin-tab-users .auth-link-badge", has_text="연결됨").count() == 2)
+        check("관리자 화면: 연결 현황과 남은 예전 비밀번호 수", "모든 회원(5명)" in summary and "3명 남아" in summary, summary)
+        check("관리자 화면: 회원마다 연결 표시", page.locator("#admin-tab-users .auth-link-badge", has_text="연결됨").count() == 5)
+        page.evaluate("window.confirm = () => true"); page.click("#admin-clean-legacy-btn"); page.wait_for_timeout(500)
+        d = page.evaluate("__fakeDump()")
+        check("관리자 버튼으로 남은 예전 비밀번호 값 모두 정리", not any("password" in u for u in d["users"].values()))
+        check("정리 뒤 관리자 화면에 '모두 정리' 표시", "모두 정리" in page.inner_text("#admin-auth-summary"))
         page.evaluate("adminKickUser('가짜조카', '가짜조카')"); page.wait_for_timeout(300)
         d = page.evaluate("__fakeDump()")
         check("강퇴하면 연결 정보도 지움", "가짜조카" not in d["users"] and nu.get("authUid") not in d.get("authUsers", {}))
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
-
 
         print("[9] 새 디자인: 휴대폰 화면·설정·메뉴·길게 누르기")
         db = seed()
@@ -659,7 +654,8 @@ def main():
         page.evaluate("toggleChangePwModal()")
         page.fill("#new-password-input", "newpass99"); page.fill("#new-password-confirm", "newpass99")
         page.evaluate("handleChangePassword()"); page.wait_for_timeout(300)
-        check("잠근 뒤: 비밀번호 변경", page.evaluate("__fakeDump()")["users"]["tester1"]["password"] == hashlib.sha256(b"newpass99").hexdigest())
+        check("잠근 뒤: 비밀번호 변경", page.evaluate("__fakeAuthAccounts()")[auth_email("tester1")]["password"] == "wm1:newpass99")
+        check("잠근 뒤: 로그인하면 예전 비밀번호 값 정리", "password" not in page.evaluate("__fakeDump()")["users"]["tester1"])
         denied = [x for x in page.evaluate("window.__fakeStats.denied") if not x.endswith("/typing/tester1")]
         check("평소 사용 중 거절된 읽기·쓰기 없음", not denied, str(denied))
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))

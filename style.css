@@ -685,3 +685,19 @@ button.settings-row:hover { background: var(--fill); }
 .loc-actions { display: flex; gap: .375rem; padding: .25rem .75rem .625rem; }
 .loc-actions a { flex: 1; text-align: center; font-size: .8125rem; font-weight: 700; text-decoration: none; padding: .375rem 0; border-radius: 8px; color: inherit; background: rgba(127,127,127,.15); }
 #send-location-btn.busy { opacity: .4; pointer-events: none; }
+
+/* 관리자 회원 목록 */
+.admin-user-row { padding: .625rem .25rem; border-bottom: 1px solid var(--border); }
+.admin-user-row:last-child { border-bottom: none; }
+.admin-user-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .375rem; margin-bottom: .375rem; }
+.admin-user-name { font-weight: 700; font-size: .9375rem; }
+.admin-user-id { font-size: .75rem; color: var(--text-muted); }
+.auth-link-badge { font-size: .6875rem; font-weight: 600; }
+.auth-link-badge.ok { color: var(--accent-text); }
+.auth-link-badge.warn { color: var(--warn-text); }
+.admin-user-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+.admin-user-actions select { height: 2rem; padding: 0 .375rem; font-size: .8125rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
+.admin-reset-btn, .admin-kick-btn { height: 2rem; padding: 0 .625rem; border-radius: 8px; font-size: .8125rem; font-weight: 600; white-space: nowrap; }
+.admin-reset-btn { background: var(--accent-soft); color: var(--accent-text); }
+.admin-kick-btn { background: var(--danger-soft); color: var(--danger); }
+.admin-user-note { font-size: .75rem; color: var(--text-muted); }

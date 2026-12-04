@@ -20,7 +20,7 @@
 ## 구조
 
 - 순수 HTML/CSS/JS, 빌드 도구 없음.
-- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2410줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
+- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2530줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
   database.rules.json(보안 규칙 — 콘솔에 붙여 넣는 원본), tests/(시험).
 - Firebase 8.10.1(옛 firebase.xxx() 방식, gstatic CDN)의 app·database(Realtime Database)·messaging을 씁니다. 프로젝트 ID my-team-chat-2712e.
 - Firebase 설정값(apiKey 등)은 웹앱용 공개 식별자이며 비밀이 아닙니다. index.html과 firebase-messaging-sw.js에 같은 값이 한 번씩 들어 있어서 바꿀 때는 둘 다 고칩니다.
@@ -51,7 +51,8 @@
 
 - 로그인은 Firebase 로그인(Authentication, 이메일/비밀번호)만 씁니다. 옮긴 과정: 1) 2026-11-25 로그인할 때 정식 계정 자동 연결
   2) 2026-12-01 보안 규칙 게시 3) 2026-12-01 예전 비밀번호 값(users/{아이디}/password, SHA-256) 정리 — 로그인에서 비교하지 않음.
-- 정식 계정: 이메일은 authEmailFor(id) = "u" + sha256('wm-id:'+아이디) 앞 40자 + "@my-team-chat-2712e.firebaseapp.com"(메일은 보내지 않음),
+- 정식 계정: 이메일은 authEmailFor(id, 버전) = "u" + 키 + (버전≥1이면 "v"+버전) + "@my-team-chat-2712e.firebaseapp.com"(메일은 보내지 않음).
+  키 = authKeyFor(id) = sha256('wm-id:'+아이디) 앞 40자. 버전은 loginVer/{키}/v (누구나 읽기, 없으면 0) — 로그인할 때 getLoginVersion으로 읽음.
   비밀번호는 authPasswordFor(pw) = 'wm1:' + 비밀번호(Firebase 6자 이상 조건 때문). 연결은 users/{아이디}/authUid 와 authUsers/{uid} = 아이디.
   비밀번호는 Firebase 로그인에만 있고 데이터베이스에는 저장하지 않습니다.
 - handleLogin: 정식 계정 로그인 → 실패하면 "아이디 또는 비밀번호가 맞지 않습니다" → users/{아이디} 읽기 → authUid가 그 uid와 같아야 통과
@@ -63,6 +64,10 @@
   앱을 열 때 tryAutoLogin이 authUsers/{uid} → users/{아이디}.authUid 를 확인해 들어갑니다. 예전 방식으로 저장된 값('teamchat.rememberLogin')은 지우고
   "한 번만 다시 입력" 안내를 띄웁니다. 로그아웃 때 정식 로그인도 로그아웃합니다.
 - 비밀번호 변경은 정식 계정 비밀번호(updatePassword)만 바꿉니다. 'auth/requires-recent-login'이면 다시 로그인 안내.
+- 비밀번호 재설정(2026-12-04): 관리자 센터 회원 줄의 "🔑 비밀번호 재설정"(adminCreateResetCode) → resets/{RST-8자} = {code, userId, oldUid, h(키),
+  createdBy, createdAt, used:false}, 24시간·한 번만. 회원은 로그인 화면 "비밀번호를 잊으셨나요?"(#find-account-modal, handlePasswordReset)에서
+  아이디·코드·새 비밀번호 입력 → 다음 버전 이메일로 새 정식 계정을 만들고 한 번에: users/{id}/authUid=새uid, users/{id}/resetCode=코드,
+  authUsers/{새uid}=id, authUsers/{oldUid}=null, resets/{코드}/used·usedBy, loginVer/{키}={v, code}. 예전 정식 계정은 콘솔에 쓰이지 않는 채로 남음.
 - 관리자 강퇴는 users/{아이디}와 authUsers/{uid}를 지웁니다(정식 계정 자체는 콘솔에서만 지울 수 있음). 관리자 회원 탭에 연결 현황(🔐연결됨/⏳미연결)이 나옵니다.
 - 2026-12-01부터 서버 쪽 보안 규칙(database.rules.json)이 권한을 지킵니다. 화면 코드의 관리자 확인(checkIsAdmin)은 버튼 표시용입니다.
   (예전 기록) 2026-11-25 사용자가 보여 준 실제 규칙: 루트와 admin_meta·users·invites·friends·user_rooms·rooms·kakao_style 모두 ".read": true, ".write": true
@@ -73,6 +78,8 @@
   방 삭제는 만든 사람·관리자, users/{아이디}는 관리자만 쓰고 본인은 password(이제는 지우기용)·fcmToken·pushToken만, 초대 코드는 관리자만 만들고
   invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
   관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
+  재설정(2026-12-04 추가): resets는 관리자만 만들고 목록은 관리자만, 코드 하나는 누구나 읽기. 아직 연결 안 된 새 정식 계정이 "그 아이디용·미사용·24시간 안"
+  코드를 같은 쓰기 안에서 사용 처리할 때만 users/{id}/authUid·resetCode, 예전 authUsers 삭제, loginVer 올리기(더 큰 v만)가 허용됨.
   잠근 뒤에는 연결 안 된 계정이 로그인할 수 없고(연결도 불가), 되돌리려면 콘솔에서 예전 규칙(전부 true)으로 다시 게시하면 됩니다.
   규칙을 바꿀 때는 반드시 tests/의 [10] 시험을 함께 고치고 돌립니다.
 - 그래서 로그인 방식·권한·보안 규칙을 바꾸는 수정은 사용자와 먼저 상의합니다. 바꿀 때는 지금 쓰는 계정과 대화 기록이 그대로 이어지는 방법부터 정합니다.
@@ -149,3 +156,4 @@
 - 2026-12-01 사용자가 보안 규칙을 콘솔에 게시, 휴대폰에서 정상 동작 확인.
 - 2026-12-01 보안 3단계: 정식 계정으로만 로그인, 예전 비밀번호 값은 로그인 때 자동 삭제·관리자 일괄 정리, 가입·비밀번호 변경 때 저장 안 함. 시험 159개.
 - 2026-12-02 위치 보내기: 📍 버튼, 확인 후 현재 위치 전송, 작은 지도 + 카카오맵·구글 지도 링크, 권한 거부 안내. 시험 171개.
+- 2026-12-04 비밀번호 재설정 코드(관리자 발급, 24시간·1회), 계정 버전(loginVer), 관리자 회원 목록 정리, 규칙 추가(사용자 재게시 필요). 시험 210개.

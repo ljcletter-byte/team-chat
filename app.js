@@ -359,9 +359,24 @@ let fbAuth = null;
 try { if (typeof firebase.auth === 'function') fbAuth = firebase.auth(); } catch (e) { fbAuth = null; }
 
 // 아이디 → 정식 계정용 이메일 (실제로 메일을 보내지 않는 내부용 주소)
-async function authEmailFor(id) {
-    const h = await sha256('wm-id:' + id);
-    return `u${h.slice(0, 40)}@${AUTH_EMAIL_DOMAIN}`;
+//  - 비밀번호를 재설정하면 새 정식 계정을 만들고 버전을 올립니다: u{키}@… → u{키}v1@… → u{키}v2@…
+//  - 버전은 loginVer/{키}/v 에 있고 누구나 읽을 수 있습니다(키는 아이디를 알 수 없는 해시)
+async function authKeyFor(id) {
+    return (await sha256('wm-id:' + id)).slice(0, 40);
+}
+async function authEmailFor(id, ver) {
+    const h = await authKeyFor(id);
+    const v = Number(ver) > 0 ? `v${Math.floor(Number(ver))}` : '';
+    return `u${h}${v}@${AUTH_EMAIL_DOMAIN}`;
+}
+async function getLoginVersion(id) {
+    try {
+        const snap = await database.ref(`loginVer/${await authKeyFor(id)}/v`).once('value');
+        const v = Number(snap.val());
+        return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+    } catch (e) {
+        return 0;
+    }
 }
 // 정식 계정 비밀번호 (Firebase는 6자 이상이 필요해서 앞에 고정 글자를 붙임)
 function authPasswordFor(pw) {
@@ -379,7 +394,8 @@ async function trySignInAuth(id, pw, remember) {
     try {
         const p = authPersistence(remember);
         if (p) await fbAuth.setPersistence(p);
-        const cred = await fbAuth.signInWithEmailAndPassword(await authEmailFor(id), authPasswordFor(pw));
+        const ver = await getLoginVersion(id);
+        const cred = await fbAuth.signInWithEmailAndPassword(await authEmailFor(id, ver), authPasswordFor(pw));
         return cred && cred.user ? cred.user.uid : null;
     } catch (e) {
         return null;
@@ -565,6 +581,133 @@ async function tryAutoLogin() {
 
 window.addEventListener('DOMContentLoaded', tryAutoLogin);
 
+// ==========================================
+// 🔑 비밀번호 재설정 (관리자가 준 일회용 코드로)
+// ==========================================
+const RESET_VALID_MS = 24 * 60 * 60 * 1000;
+
+function toggleFindAccountModal() {
+    const modal = document.getElementById('find-account-modal');
+    if (!modal) return;
+    const open = modal.style.display !== 'flex';
+    modal.style.display = open ? 'flex' : 'none';
+    if (open) {
+        const loginId = document.getElementById('login-id')?.value.trim();
+        const resetId = document.getElementById('reset-id');
+        if (resetId && loginId && !resetId.value) resetId.value = loginId;
+    } else {
+        ['reset-code', 'reset-pw', 'reset-pw2'].forEach(k => { const el = document.getElementById(k); if (el) el.value = ''; });
+    }
+}
+
+async function handlePasswordReset() {
+    const id = document.getElementById('reset-id')?.value.trim();
+    const code = (document.getElementById('reset-code')?.value || '').trim().toUpperCase();
+    const pw = document.getElementById('reset-pw')?.value.trim();
+    const pw2 = document.getElementById('reset-pw2')?.value.trim();
+
+    if (!id || !code || !pw || !pw2) return alert('아이디, 재설정 코드, 새 비밀번호를 모두 입력해 주세요.');
+    if (pw.length < 4) return alert('비밀번호는 최소 4자리 이상이어야 합니다.');
+    if (pw !== pw2) return alert('새 비밀번호가 서로 다릅니다.');
+    if (!isSafeKey(id) || !isSafeKey(code)) return alert('재설정 코드가 맞지 않습니다.');
+    if (!fbAuth) return alert('지금은 재설정할 수 없습니다. 잠시 후 다시 시도해 주세요.');
+
+    const badCode = '재설정 코드가 맞지 않거나 기한(24시간)이 지났습니다. 관리자에게 새 코드를 받아 주세요.';
+    try {
+        const snap = await database.ref(`resets/${code}`).once('value');
+        const r = snap.val();
+        if (!r || r.userId !== id || r.used !== false || !(Number(r.createdAt) > Date.now() - RESET_VALID_MS)) return alert(badCode);
+
+        const key = await authKeyFor(id);
+        let ver = (await getLoginVersion(id)) + 1;
+        let uid = null;
+        const P = firebase.auth && firebase.auth.Auth && firebase.auth.Auth.Persistence;
+        if (P) await fbAuth.setPersistence(P.NONE);
+
+        // 새 정식 계정 만들기 (앞서 중간에 멈춘 시도가 있으면 같은 비밀번호일 때 이어 씀)
+        for (let i = 0; i < 3 && !uid; i++, ver++) {
+            const email = await authEmailFor(id, ver);
+            try {
+                const cred = await fbAuth.createUserWithEmailAndPassword(email, authPasswordFor(pw));
+                uid = cred.user.uid;
+                break;
+            } catch (e) {
+                if (!e || e.code !== 'auth/email-already-in-use') throw e;
+                try {
+                    const cred = await fbAuth.signInWithEmailAndPassword(email, authPasswordFor(pw));
+                    const linked = await database.ref(`authUsers/${cred.user.uid}`).once('value');
+                    if (!linked.exists()) { uid = cred.user.uid; break; }
+                } catch (_) { /* 다음 버전으로 */ }
+                await signOutAuth();
+            }
+        }
+        if (!uid) return alert('지금은 재설정할 수 없습니다. 관리자에게 문의해 주세요.');
+
+        const updates = {
+            [`users/${id}/authUid`]: uid,
+            [`users/${id}/resetCode`]: code,
+            [`authUsers/${uid}`]: id,
+            [`resets/${code}/used`]: true,
+            [`resets/${code}/usedBy`]: uid,
+            [`loginVer/${key}`]: { v: ver, code: code }
+        };
+        if (typeof r.oldUid === 'string' && isSafeKey(r.oldUid) && r.oldUid !== uid) updates[`authUsers/${r.oldUid}`] = null;
+
+        try {
+            await database.ref().update(updates);
+        } catch (e) {
+            await signOutAuth();
+            if (e && e.code === 'PERMISSION_DENIED') {
+                return alert('재설정을 마치지 못했습니다. 코드가 맞는지 확인하시고, 계속 안 되면 관리자에게 문의해 주세요.');
+            }
+            throw e;
+        }
+
+        await signOutAuth();
+        toggleFindAccountModal();
+        const loginId = document.getElementById('login-id');
+        if (loginId) loginId.value = id;
+        const loginPw = document.getElementById('login-pw');
+        if (loginPw) loginPw.value = '';
+        alert('비밀번호를 새로 정했습니다. 새 비밀번호로 로그인해 주세요.');
+    } catch (error) {
+        console.error('비밀번호 재설정 오류:', error);
+        await signOutAuth();
+        alert('재설정 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    }
+}
+
+// 관리자: 회원의 비밀번호 재설정 코드 만들기 (24시간, 한 번만)
+async function adminCreateResetCode(targetUserId, targetUserName) {
+    if (!currentUser || !checkIsAdmin(currentUser)) return alert("권한이 없습니다.");
+    if (!confirm(`${targetUserName} 님의 비밀번호 재설정 코드를 만들까요?\n코드를 받은 분이 새 비밀번호를 정할 수 있습니다.`)) return;
+    try {
+        const snap = await database.ref(`users/${targetUserId}/authUid`).once('value');
+        const oldUid = snap.val();
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const bytes = new Uint8Array(8);
+        crypto.getRandomValues(bytes);
+        const code = 'RST-' + Array.from(bytes, b => chars[b % chars.length]).join('');
+        const record = {
+            code,
+            userId: targetUserId,
+            h: await authKeyFor(targetUserId),
+            createdBy: currentUser.id,
+            createdAt: Date.now(),
+            used: false
+        };
+        if (typeof oldUid === 'string') record.oldUid = oldUid;
+        await database.ref(`resets/${code}`).set(record);
+
+        const howTo = `${targetUserName} 님 비밀번호 재설정 코드: ${code}\n(24시간 안에 한 번만 쓸 수 있어요)\n\n로그인 화면 → '비밀번호를 잊으셨나요?' → 아이디·코드·새 비밀번호 입력`;
+        try { await navigator.clipboard.writeText(howTo); } catch (e) {}
+        alert(`🔑 재설정 코드를 만들었습니다 (복사됨).\n\n${howTo}\n\n이 코드는 본인에게만 직접 알려 주세요.`);
+    } catch (e) {
+        console.error("재설정 코드 만들기 오류:", e);
+        alert("재설정 코드를 만들지 못했습니다. 보안 규칙이 최신인지 확인해 주세요.");
+    }
+}
+
 function handleLogout() {
     if (!confirm("로그아웃 하시겠습니까?")) return;
 
@@ -676,32 +819,6 @@ async function handleRegisterWithCode() {
     } catch (error) {
         console.error("회원가입 오류:", error);
         alert("회원가입 처리 중 오류가 발생했습니다.");
-    }
-}
-
-// 🔍 복구된 기능: 아이디 찾기 함수
-async function handleFindAccount() {
-    const nameInput = document.getElementById('find-name')?.value.trim();
-    if (!nameInput) return alert("등록된 이름을 입력해 주세요.");
-
-    try {
-        const snap = await database.ref('users').once('value');
-        if (!snap.exists()) return alert("등록된 회원 정보가 없습니다.");
-
-        let foundUser = null;
-        snap.forEach((child) => {
-            const u = child.val();
-            if (u.name === nameInput) foundUser = u;
-        });
-
-        if (foundUser) {
-            alert(`🎉 [${nameInput}] 님의 아이디는 [ ${foundUser.id} ] 입니다.`);
-            toggleFindAccountModal();
-        } else {
-            alert("일치하는 이름의 회원 계정을 찾을 수 없습니다.");
-        }
-    } catch (e) {
-        console.error("아이디 찾기 오류:", e);
     }
 }
 
@@ -1910,11 +2027,6 @@ async function deleteSharedSchedule(schedId) {
 // 🔲 모달 및 UI 제어 함수
 // ==========================================
 
-function toggleFindAccountModal() {
-    const modal = document.getElementById('find-account-modal');
-    if (modal) modal.style.display = (modal.style.display === 'flex') ? 'none' : 'flex';
-}
-
 function openImageViewer(src) {
     const modal = document.getElementById('image-viewer-modal');
     const img = document.getElementById('image-viewer-img');
@@ -2051,25 +2163,24 @@ function loadAdminUsersList() {
             const userGroup = user.groupId || 'etc';
 
             const item = document.createElement('div');
-            item.style = "display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border); font-size:12px;";
-            
+            item.className = 'admin-user-row';
             item.innerHTML = `
-                <div>
-                    <span style="font-weight:600; color:var(--text);">${isTargetAdmin ? '👑 ' : ''}${escapeHtml(user.name)}</span>
-                    <span style="font-size:10px; color:var(--text-muted);">(@${escapeHtml(user.id)})</span>
-                    <span class="auth-link-badge" style="font-size:10px; margin-left:4px; color:${user.authUid ? 'var(--accent-text)' : 'var(--warn-text)'};">${user.authUid ? '🔐연결됨' : '⏳미연결'}</span>
+                <div class="admin-user-head">
+                    <span class="admin-user-name">${isTargetAdmin ? '👑 ' : ''}${escapeHtml(user.name)}</span>
+                    <span class="admin-user-id">@${escapeHtml(user.id)}</span>
+                    <span class="auth-link-badge ${user.authUid ? 'ok' : 'warn'}">${user.authUid ? '🔐연결됨' : '⏳미연결'}</span>
                 </div>
-                <div style="display:flex; align-items:center; gap:6px;">
-                    <select onchange="changeUserGroup(${jsArg(user.id)}, this.value)" style="padding:3px 5px; font-size:11px; border-radius:4px; border:1px solid var(--border); background:var(--surface); color:var(--text);">
+                <div class="admin-user-actions">
+                    <select onchange="changeUserGroup(${jsArg(user.id)}, this.value)" aria-label="그룹">
                         <option value="company" ${userGroup === 'company' ? 'selected' : ''}>🏢 회사</option>
                         <option value="family" ${userGroup === 'family' ? 'selected' : ''}>🏠 가족</option>
                         <option value="friends" ${userGroup === 'friends' ? 'selected' : ''}>🎓 친구</option>
                         <option value="etc" ${userGroup === 'etc' ? 'selected' : ''}>🌐 기타</option>
                     </select>
-
-                    ${(isMe || isTargetAdmin) 
-                        ? '<span style="font-size:10px; color:var(--text-muted);">(본인/관리자)</span>' 
-                        : `<button onclick="adminKickUser(${jsArg(user.id)}, ${jsArg(user.name)})" style="background:var(--danger-soft); color:var(--danger); border:none; padding:3px 6px; border-radius:4px; font-size:11px; cursor:pointer;">🚫 강퇴</button>`
+                    <button class="admin-reset-btn" onclick="adminCreateResetCode(${jsArg(user.id)}, ${jsArg(user.name)})" title="비밀번호 재설정 코드 만들기">🔑 비밀번호 재설정</button>
+                    ${(isMe || isTargetAdmin)
+                        ? '<span class="admin-user-note">본인·관리자</span>'
+                        : `<button class="admin-kick-btn" onclick="adminKickUser(${jsArg(user.id)}, ${jsArg(user.name)})">🚫 강퇴</button>`
                     }
                 </div>
             `;

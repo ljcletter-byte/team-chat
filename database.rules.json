@@ -12,18 +12,22 @@
         },
         "pushToken": {
           ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid"
+        },
+        "authUid": {
+          ".write": "auth != null && !root.child('authUsers').child(auth.uid).exists() && newData.val() === auth.uid && root.child('resets').child(newData.parent().child('resetCode').val()).child('userId').val() === $userId && root.child('resets').child(newData.parent().child('resetCode').val()).child('used').val() === false && root.child('resets').child(newData.parent().child('resetCode').val()).child('createdAt').val() > now - 86400000 && newData.parent().parent().parent().child('resets').child(newData.parent().child('resetCode').val()).child('usedBy').val() === auth.uid"
+        },
+        "resetCode": {
+          ".write": "auth != null && !root.child('authUsers').child(auth.uid).exists() && newData.isString() && newData.parent().child('authUid').val() === auth.uid && root.child('resets').child(newData.val()).child('userId').val() === $userId && root.child('resets').child(newData.val()).child('used').val() === false && root.child('resets').child(newData.val()).child('createdAt').val() > now - 86400000 && newData.parent().parent().parent().child('resets').child(newData.val()).child('usedBy').val() === auth.uid"
         }
       }
     },
-
     "authUsers": {
       ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))",
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "(auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))) || (auth != null && auth.uid === $uid && !data.exists() && newData.isString() && newData.parent().parent().child('users').child(newData.val()).child('authUid').val() === auth.uid)"
+        ".write": "(auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))) || (auth != null && auth.uid === $uid && !data.exists() && newData.isString() && newData.parent().parent().child('users').child(newData.val()).child('authUid').val() === auth.uid) || (auth != null && data.exists() && !newData.exists() && newData.parent().parent().child('users').child(data.val()).child('authUid').val() === auth.uid && auth.uid !== $uid && root.child('resets').child(newData.parent().parent().child('users').child(data.val()).child('resetCode').val()).child('userId').val() === data.val() && root.child('resets').child(newData.parent().parent().child('users').child(data.val()).child('resetCode').val()).child('used').val() === false && root.child('resets').child(newData.parent().parent().child('users').child(data.val()).child('resetCode').val()).child('createdAt').val() > now - 86400000)"
       }
     },
-
     "invites": {
       ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))",
       "$code": {
@@ -37,14 +41,12 @@
         }
       }
     },
-
     "rooms": {
       ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid",
       "$roomId": {
         ".write": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && ((root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin')) || (!data.exists() && newData.child('createdBy').val() === root.child('authUsers').child(auth.uid).val() && newData.child('members').child(root.child('authUsers').child(auth.uid).val()).val() === true) || (data.exists() && newData.exists() && (data.child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || data.child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists())) || (data.exists() && !newData.exists() && data.child('createdBy').val() === root.child('authUsers').child(auth.uid).val()))"
       }
     },
-
     "messages": {
       "$roomId": {
         ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && ((root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin')) || root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists())",
@@ -52,6 +54,25 @@
         "$msgId": {
           ".write": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists() || newData.parent().parent().parent().child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists()) && ((!data.exists() && (newData.child('senderId').val() === root.child('authUsers').child(auth.uid).val() || newData.child('senderId').val() === 'system')) || (data.exists() && newData.exists() && data.child('senderId').val() === root.child('authUsers').child(auth.uid).val() && newData.child('senderId').val() === data.child('senderId').val()))"
         }
+      }
+    },
+    "resets": {
+      ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))",
+      "$code": {
+        ".read": true,
+        ".write": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))",
+        "used": {
+          ".write": "auth != null && data.val() === false && newData.val() === true && data.parent().child('createdAt').val() > now - 86400000 && newData.parent().child('usedBy').val() === auth.uid && newData.parent().parent().parent().child('users').child(data.parent().child('userId').val()).child('authUid').val() === auth.uid"
+        },
+        "usedBy": {
+          ".write": "auth != null && !data.exists() && newData.val() === auth.uid && data.parent().child('used').val() === false"
+        }
+      }
+    },
+    "loginVer": {
+      "$h": {
+        ".read": true,
+        ".write": "(auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))) || (auth != null && newData.child('v').isNumber() && ((!data.exists() && newData.child('v').val() >= 1) || (data.exists() && newData.child('v').val() > data.child('v').val())) && root.child('resets').child(newData.child('code').val()).child('h').val() === $h && root.child('resets').child(newData.child('code').val()).child('used').val() === false && root.child('resets').child(newData.child('code').val()).child('createdAt').val() > now - 86400000 && newData.parent().parent().child('resets').child(newData.child('code').val()).child('usedBy').val() === auth.uid)"
       }
     }
   }

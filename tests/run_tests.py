@@ -827,6 +827,110 @@ def main():
         check("잠근 뒤에도 위치 보내기 됨", len(ok) == 1 and not page.evaluate("window.__fakeStats.denied"), str(page.evaluate("window.__fakeStats.denied")))
         ctx.close()
 
+        print("[12] 비밀번호 재설정 코드")
+
+        def admin_make_code(page, uid_name, name):
+            page.evaluate("window.confirm = () => true")
+            page.evaluate(f"adminCreateResetCode({json.dumps(uid_name)}, {json.dumps(name)})")
+            page.wait_for_timeout(300)
+            codes = [c for c, r in page.evaluate("__fakeDump()").get("resets", {}).items() if r.get("userId") == uid_name and r.get("used") is False]
+            return codes[-1] if codes else None
+
+        def do_reset(page, uid_name, code, pw):
+            page.evaluate("switchScreen('login-screen')")
+            if not page.is_visible("#find-account-modal"):
+                page.click("text=비밀번호를 잊으셨나요?")
+            page.fill("#reset-id", uid_name); page.fill("#reset-code", code)
+            page.fill("#reset-pw", pw); page.fill("#reset-pw2", pw)
+            page.evaluate("handlePasswordReset()"); page.wait_for_timeout(600)
+            return page.evaluate("window.__alerts")[-1] if page.evaluate("window.__alerts") else ""
+
+        def try_login(page, uid_name, pw):
+            page.evaluate("if (document.getElementById('find-account-modal').style.display === 'flex') toggleFindAccountModal(); switchScreen('login-screen')")
+            page.fill("#login-id", uid_name); page.fill("#login-pw", pw); page.uncheck("#remember-me")
+            page.evaluate("handleLogin()"); page.wait_for_timeout(500)
+            ok = page.is_visible("#main-layout")
+            if ok:
+                page.evaluate("window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
+            return ok
+
+        for mode in ("open", "rules"):
+            label = "잠근 뒤" if mode == "rules" else "기본"
+            db, acc = linked_seed()
+            db["resets"] = {"RST-OLDCODE1": {"code": "RST-OLDCODE1", "userId": "tester3", "oldUid": "uidtester3", "h": hashlib.sha256(b"wm-id:tester3").hexdigest()[:40],
+                                             "createdBy": "boss", "createdAt": NOW - 2 * 86400000, "used": False}}
+            ctx, page = new_page(browser, db, rules=(mode == "rules"), accounts=acc)
+            login(page, "boss")
+            page.evaluate("toggleAdminModal()"); page.wait_for_timeout(300)
+            check(f"[{label}] 관리자 회원 목록에 재설정 버튼", page.locator("#admin-tab-users .admin-reset-btn").count() == 4)
+            code = admin_make_code(page, "tester2", "가짜아빠")
+            rec = page.evaluate("__fakeDump()")["resets"].get(code or "", {})
+            check(f"[{label}] 관리자가 재설정 코드 만들기", bool(code) and code.startswith("RST-") and rec.get("oldUid") == "uidtester2"
+                  and rec.get("h") == hashlib.sha256(b"wm-id:tester2").hexdigest()[:40] and code in page.evaluate("window.__alerts")[-1], str(rec))
+            page.evaluate("toggleAdminModal(); window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
+
+            msg = do_reset(page, "tester3", code, "newpw11")
+            check(f"[{label}] 다른 사람 아이디로는 코드가 안 먹힘", "맞지 않" in msg and page.evaluate("__fakeDump()")["users"]["tester3"]["authUid"] == "uidtester3", msg)
+            msg = do_reset(page, "tester3", "RST-OLDCODE1", "newpw11")
+            check(f"[{label}] 24시간 지난 코드는 안 됨", "기한" in msg and page.evaluate("__fakeDump()")["users"]["tester3"]["authUid"] == "uidtester3", msg)
+            msg = do_reset(page, "tester2", code, "newpw22")
+            d = page.evaluate("__fakeDump()")
+            new_uid = d["users"]["tester2"]["authUid"]
+            check(f"[{label}] 재설정 성공 안내", "새 비밀번호로 로그인" in msg, msg)
+            check(f"[{label}] 새 정식 계정으로 다시 연결, 예전 연결은 지움", new_uid != "uidtester2" and d["authUsers"].get(new_uid) == "tester2" and "uidtester2" not in d["authUsers"])
+            check(f"[{label}] 코드는 사용 처리, 계정 버전 1", d["resets"][code]["used"] is True
+                  and d["loginVer"][hashlib.sha256(b"wm-id:tester2").hexdigest()[:40]]["v"] == 1)
+            check(f"[{label}] 이름·그룹 등 기존 정보 그대로", d["users"]["tester2"]["name"] == "가짜아빠" and d["users"]["tester2"]["groupId"] == "family")
+            check(f"[{label}] 재설정 후 로그아웃 상태, 아이디는 미리 채움", page.evaluate("firebase.auth().currentUser") is None and page.input_value("#login-id") == "tester2")
+            check(f"[{label}] 새 비밀번호로 로그인", try_login(page, "tester2", "newpw22"))
+            check(f"[{label}] 예전 비밀번호로는 로그인 안 됨", not try_login(page, "tester2", PW))
+            msg = do_reset(page, "tester2", code, "again33")
+            check(f"[{label}] 같은 코드는 두 번 못 씀", "맞지 않" in msg and page.evaluate("__fakeDump()")["users"]["tester2"]["authUid"] == new_uid, msg)
+            # 두 번째 재설정 (버전 2)
+            login(page, "boss"); page.evaluate("toggleAdminModal()"); page.wait_for_timeout(300)
+            code2 = admin_make_code(page, "tester2", "가짜아빠")
+            page.evaluate("toggleAdminModal(); window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
+            do_reset(page, "tester2", code2, "third44")
+            d = page.evaluate("__fakeDump()")
+            check(f"[{label}] 두 번째 재설정도 됨(버전 2)", d["loginVer"][hashlib.sha256(b"wm-id:tester2").hexdigest()[:40]]["v"] == 2 and try_login(page, "tester2", "third44"))
+            # 재설정한 계정에서 비밀번호 변경
+            page.fill("#login-id", "tester2"); page.fill("#login-pw", "third44"); page.evaluate("handleLogin()"); page.wait_for_timeout(500)
+            page.evaluate("toggleChangePwModal()")
+            page.fill("#new-password-input", "fourth55"); page.fill("#new-password-confirm", "fourth55")
+            page.evaluate("handleChangePassword()"); page.wait_for_timeout(300)
+            page.evaluate("window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
+            check(f"[{label}] 재설정한 뒤 비밀번호 변경도 됨", try_login(page, "tester2", "fourth55"))
+            if mode == "rules":
+                denied = [x for x in page.evaluate("window.__fakeStats.denied") if "/typing/" not in x]
+                check("[잠근 뒤] 재설정 과정에서 거절된 읽기·쓰기 없음", not denied, str(denied))
+            check(f"[{label}] 화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+            ctx.close()
+
+        # 잠근 뒤: 코드 없이 남의 계정을 가로채려는 시도
+        db, acc = linked_seed()
+        h2 = hashlib.sha256(b"wm-id:tester2").hexdigest()[:40]
+        db["resets"] = {"RST-FORT3333": {"code": "RST-FORT3333", "userId": "tester3", "oldUid": "uidtester3", "h": hashlib.sha256(b"wm-id:tester3").hexdigest()[:40],
+                                         "createdBy": "boss", "createdAt": NOW, "used": False}}
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        page.goto(BASE); page.wait_for_timeout(300)
+        attempt(page, "await firebase.auth().createUserWithEmailAndPassword('evil@example.com', 'wm1:evilpw')")
+        relink = """const u = firebase.auth().currentUser.uid;
+            await database.ref().update({ ['users/tester2/authUid']: u, ['users/tester2/resetCode']: 'RST-NONE', ['authUsers/' + u]: 'tester2' })"""
+        check("잠근 뒤: 코드 없이 남의 계정 다시 연결 못 함", attempt(page, relink) == "PERMISSION_DENIED")
+        relink3 = """const u = firebase.auth().currentUser.uid;
+            await database.ref().update({ ['users/tester2/authUid']: u, ['users/tester2/resetCode']: 'RST-FORT3333', ['authUsers/' + u]: 'tester2',
+              ['resets/RST-FORT3333/used']: true, ['resets/RST-FORT3333/usedBy']: u })"""
+        check("잠근 뒤: 다른 사람용 코드로 남의 계정 못 바꿈", attempt(page, relink3) == "PERMISSION_DENIED")
+        check("잠근 뒤: 계정 버전을 함부로 못 올림", attempt(page, f"await database.ref('loginVer/{h2}').set({{v: 5, code: 'RST-NONE'}})") == "PERMISSION_DENIED")
+        check("잠근 뒤: 남의 연결(authUsers)을 못 지움", attempt(page, "await database.ref('authUsers/uidtester2').remove()") == "PERMISSION_DENIED")
+        check("잠근 뒤: 코드를 함부로 사용 처리 못 함", attempt(page, "await database.ref('resets/RST-FORT3333/used').set(true)") == "PERMISSION_DENIED")
+        check("잠근 뒤: 재설정 코드 목록은 못 봄", attempt(page, "await database.ref('resets').once('value')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 계정 버전은 누구나 읽기만 가능", attempt(page, f"await database.ref('loginVer/{h2}').once('value')") == "ok")
+        attempt(page, "await firebase.auth().signOut()")
+        login(page, "tester1")
+        check("잠근 뒤: 일반 회원은 재설정 코드를 못 만듦", attempt(page, "await database.ref('resets/RST-MINE0001').set({code:'RST-MINE0001', userId:'tester2', createdAt: Date.now(), used:false})") == "PERMISSION_DENIED")
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

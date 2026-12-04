@@ -45,7 +45,7 @@
                 <input type="password" id="login-pw" class="field" placeholder="비밀번호" autocomplete="current-password" onkeypress="if(event.key === 'Enter') handleLogin()">
                 <div class="auth-row">
                     <label class="check"><input type="checkbox" id="remember-me"> 로그인 상태 유지</label>
-                    <button class="link-btn" onclick="toggleFindAccountModal()">계정을 잊으셨나요?</button>
+                    <button class="link-btn" onclick="toggleFindAccountModal()">비밀번호를 잊으셨나요?</button>
                 </div>
                 <button class="btn btn-primary btn-block" onclick="handleLogin()">로그인</button>
                 <button class="btn btn-secondary btn-block" onclick="switchScreen('register-screen')"><i class="fa-solid fa-envelope-open-text"></i> 초대 코드로 가입</button>
@@ -260,13 +260,20 @@
         </div>
     </div>
 
-    <!-- 계정 찾기 안내 -->
+    <!-- 비밀번호 재설정 (관리자에게 받은 코드로) -->
     <div id="find-account-modal" class="modal-overlay" style="display:none;">
-        <div class="modal-card center">
-            <div class="modal-icon"><i class="fa-solid fa-circle-question"></i></div>
-            <h3 class="modal-title">계정을 잊으셨나요?</h3>
-            <p class="modal-desc">아이디가 생각나지 않거나 비밀번호를 잊으셨다면 관리자에게 말씀해 주세요.</p>
-            <button class="btn btn-primary btn-block" onclick="toggleFindAccountModal()">확인</button>
+        <div class="modal-card">
+            <div class="modal-icon"><i class="fa-solid fa-key"></i></div>
+            <h3 class="modal-title" style="text-align:center">비밀번호를 잊으셨나요?</h3>
+            <p class="modal-desc" style="text-align:center">관리자에게 <b>재설정 코드</b>를 받아 아래에 입력하면 새 비밀번호를 정할 수 있어요. 아이디가 생각나지 않으면 관리자에게 물어봐 주세요.</p>
+            <input type="text" id="reset-id" class="field" placeholder="아이디" autocomplete="username" autocapitalize="off">
+            <input type="text" id="reset-code" class="field" placeholder="재설정 코드 (예: RST-ABCD2345)" autocapitalize="characters" autocomplete="off">
+            <input type="password" id="reset-pw" class="field" placeholder="새 비밀번호 (4자 이상)" autocomplete="new-password">
+            <input type="password" id="reset-pw2" class="field" placeholder="새 비밀번호 확인" autocomplete="new-password" onkeypress="if(event.key === 'Enter') handlePasswordReset()">
+            <div class="modal-actions">
+                <button class="btn btn-secondary" onclick="toggleFindAccountModal()">닫기</button>
+                <button class="btn btn-primary" onclick="handlePasswordReset()">새 비밀번호 정하기</button>
+            </div>
         </div>
     </div>
 

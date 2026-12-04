@@ -20,13 +20,13 @@
 ## 구조
 
 - 순수 HTML/CSS/JS, 빌드 도구 없음.
-- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2530줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
+- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2700줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
   database.rules.json(보안 규칙 — 콘솔에 붙여 넣는 원본), tests/(시험).
 - Firebase 8.10.1(옛 firebase.xxx() 방식, gstatic CDN)의 app·database(Realtime Database)·messaging을 씁니다. 프로젝트 ID my-team-chat-2712e.
 - Firebase 설정값(apiKey 등)은 웹앱용 공개 식별자이며 비밀이 아닙니다. index.html과 firebase-messaging-sw.js에 같은 값이 한 번씩 들어 있어서 바꿀 때는 둘 다 고칩니다.
   푸시용 공개 키(VAPID)는 app.js에 있습니다. 메모·보고에 옮겨 적지 않습니다.
 - 화면은 switchScreen('login-screen' | 'register-screen' | 'main-layout')으로 바꿉니다. 목록 쪽 아래 탭은 switchSidebarTab('chats' | 'friends' | 'settings')
-  (화면 이름: 대화 · 가족 · 설정). 대화 화면은 active-chat-view(방을 고르지 않았을 때는 no-chat-selected)입니다.
+  (화면 이름: 대화 · [내 그룹 이름] · 설정). 두 번째 탭 이름은 peopleTabLabel(): 내 그룹(가족·친구·회사·기타), 관리자는 "전체"(목록이 그룹별로 나뉨). 대화 화면은 active-chat-view(방을 고르지 않았을 때는 no-chat-selected)입니다.
 - 디자인(2026-12-01 개편, 사용자 선택: 따뜻한 초록·전체 개편·"보통 + 설정에서 크게"):
   - style.css 맨 위 CSS 변수(--accent 등)로만 색을 씁니다. 다크 모드는 변수만 바뀝니다(시스템 설정 따름, html[data-theme="light|dark"]로 고정 가능).
     app.js가 만드는 HTML에도 #3182CE 같은 색 숫자를 직접 쓰지 말고 class 또는 var(--…)를 씁니다.
@@ -34,7 +34,9 @@
     설정값은 localStorage 'wm.fontSize'(normal|large), 'wm.theme'(auto|light|dark). index.html head의 작은 스크립트가 그리기 전에 적용합니다.
   - 휴대폰(767px 이하): 목록과 대화를 한 장씩. 방에 들어가면 #main-layout에 class "in-room"(backToRoomList가 뗌). 768px 이상은 나란히, 900px 이상은 가운데 카드.
     iPhone 안전 영역은 --safe-top/--safe-bottom.
-  - 대화방 위쪽: ← (휴대폰만) · 방 이름과 인원 · 일정 · ⋯ 메뉴(#chat-menu: 초대·일정·나가기/삭제).
+  - 대화방 위쪽: ← (휴대폰만) · 방 이름과 인원 · 일정 · ⋯ 메뉴(#chat-menu: 초대·대화 검색·일정·나가기/삭제).
+  - 대화 검색(#msg-search-bar, applyMessageSearch): 불러온 최근 100개 메시지 안에서 글·파일 이름(renderedMessages.searchText)을 찾아 나머지를 숨기고
+    <mark>로 표시, 결과마다 보낸 사람(data-sender) 표시. 새 메시지가 와도 다시 적용, 방을 바꾸면 닫힘.
   - 메시지: .msg-row(me|other, 같은 분에 연달아 보내면 cont) > .msg-col > .msg-name / .msg-line(.bubble + .msg-meta). 이름·사진은 묶음의 처음에만,
     시간은 끝에만 보입니다. 답장·복사·삭제는 메시지를 길게 누르기(휴대폰)·오른쪽 클릭·⋯(컴퓨터 마우스 올리면)로 여는 시트(openMessageActions, renderedMessages).
   - 글꼴은 Pretendard(jsDelivr CDN), 아이콘은 Font Awesome 6.4(cdnjs). 둘 다 못 불러와도 기본 글꼴로 동작합니다.
@@ -97,7 +99,9 @@
   글은 text, 사진은 type:'image' + imageUrl·content, 파일은 type:'file' + fileName·fileSize·fileData. 답장은 replyTo(id·senderName·text).
   위치는 type:'location' + lat·lng(소수 6자리)·accuracy(m). lastMessage는 "📍 위치를 보냈습니다."
 - invites/{코드}: code, groupId, createdBy, createdAt, isUsed, usedBy.
-- 사진(2MB 이하)과 파일(5MB 이하)은 별도 저장소(Storage) 없이 base64 글자로 메시지 안에 그대로 들어갑니다(sendImageMessage, sendFileMessage).
+- 사진과 파일(5MB 이하)은 별도 저장소(Storage) 없이 base64 글자로 메시지 안에 그대로 들어갑니다(sendImageMessage, sendFileMessage).
+  사진(2026-12-04~): 한 번에 10장까지, 긴 변 1600px JPEG(0.82)로 자동 축소(shrinkImage, GIF·500KB 이하 작은 사진은 그대로), imageUrl에만 저장
+  (예전에는 content에도 같은 값을 저장해 두 배였음). base64 약 2MB를 넘으면 보내지 않음.
   화면에 파일 보내기 버튼(chat-file-input)은 없습니다.
 - 대화방은 마지막 100개 메시지만 듣고(listenMessages의 limitToLast(100)), 바뀔 때마다 대화창 전체를 다시 그립니다.
   대화방에 들어온 시각(membersJoinedAt) 이전의 메시지는 그 사람 화면에 그리지 않습니다.
@@ -157,3 +161,4 @@
 - 2026-12-01 보안 3단계: 정식 계정으로만 로그인, 예전 비밀번호 값은 로그인 때 자동 삭제·관리자 일괄 정리, 가입·비밀번호 변경 때 저장 안 함. 시험 159개.
 - 2026-12-02 위치 보내기: 📍 버튼, 확인 후 현재 위치 전송, 작은 지도 + 카카오맵·구글 지도 링크, 권한 거부 안내. 시험 171개.
 - 2026-12-04 비밀번호 재설정 코드(관리자 발급, 24시간·1회), 계정 버전(loginVer), 관리자 회원 목록 정리, 규칙 추가(사용자 재게시 필요). 시험 210개.
+- 2026-12-04 두 번째 탭을 그룹 이름으로(관리자 "전체"·그룹별 목록), 사진 여러 장·자동 축소·중복 저장 제거, 대화방 안 검색. 시험 233개.

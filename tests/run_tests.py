@@ -931,6 +931,90 @@ def main():
         check("잠근 뒤: 일반 회원은 재설정 코드를 못 만듦", attempt(page, "await database.ref('resets/RST-MINE0001').set({code:'RST-MINE0001', userId:'tester2', createdAt: Date.now(), used:false})") == "PERMISSION_DENIED")
         ctx.close()
 
+        print("[13] 작은 개선: 탭 이름·사진 여러 장·대화 검색")
+        import base64
+
+        def make_png(page, name, w, h, noise=False):
+            """시험용 사진을 브라우저 캔버스로 그려 파일처럼 만듭니다 (noise=True면 크기가 큰 사진)"""
+            b64 = page.evaluate("""([w, h, noise]) => { const c = document.createElement('canvas'); c.width = w; c.height = h;
+                const x = c.getContext('2d');
+                if (noise) { const d = x.createImageData(w, h); for (let i = 0; i < d.data.length; i++) d.data[i] = (Math.random() * 256) | 0; x.putImageData(d, 0, 0); }
+                else { x.fillStyle = '#c87828'; x.fillRect(0, 0, w, h); }
+                return c.toDataURL('image/png').split(',')[1]; }""", [w, h, noise])
+            return {"name": name, "mimeType": "image/png", "buffer": base64.b64decode(b64)}
+        db = seed()
+        db["users"]["worker1"] = {"id": "worker1", "name": "가짜동료", "role": "member", "groupId": "company", "createdAt": NOW, "authUid": "uidworker1"}
+        db["users"]["worker2"] = {"id": "worker2", "name": "가짜팀장", "role": "member", "groupId": "company", "createdAt": NOW, "authUid": "uidworker2"}
+        db["authUsers"]["uidworker1"] = "worker1"; db["authUsers"]["uidworker2"] = "worker2"
+        db["messages"]["-Room0001"]["-A0050"] = {"senderId": "tester2", "senderName": "가짜아빠", "text": "내일 <b>장보기</b> 같이 가요", "timestamp": NOW - 300}
+        db["messages"]["-Room0001"]["-A0051"] = {"senderId": "tester3", "senderName": "가짜동생", "text": "장보기 목록: 두부, 계란", "timestamp": NOW - 200}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1")
+        check("두 번째 탭 이름이 내 그룹(가족)", page.inner_text("#tab-btn-friends").strip() == "가족")
+        page.evaluate("window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
+        page.fill("#login-id", "worker1"); page.fill("#login-pw", PW); page.evaluate("handleLogin()"); page.wait_for_timeout(500)
+        check("회사 그룹이면 탭 이름이 '회사'", page.inner_text("#tab-btn-friends").strip() == "회사")
+        page.click("#tab-btn-friends"); page.wait_for_timeout(300)
+        check("회사 그룹은 회사 사람만 보임", page.inner_text("#side-title") == "회사" and page.locator("#friends-list .person-item").count() == 1
+              and "가짜팀장" in page.inner_text("#friends-list") and "회사 1명" in page.inner_text("#friends-list"))
+        page.evaluate("window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
+        page.fill("#login-id", "boss"); page.fill("#login-pw", PW); page.evaluate("handleLogin()"); page.wait_for_timeout(500)
+        check("관리자는 탭 이름이 '전체'", page.inner_text("#tab-btn-friends").strip() == "전체")
+        page.click("#tab-btn-friends"); page.wait_for_timeout(300)
+        labels = page.locator("#friends-list .section-label").all_inner_texts()
+        check("관리자는 그룹별로 나뉜 목록", labels == ["가족 3명", "회사 2명"], str(labels))
+        page.evaluate("window.confirm = () => true; handleLogout()"); page.wait_for_timeout(300)
+        page.fill("#login-id", "tester1"); page.fill("#login-pw", PW); page.evaluate("handleLogin()"); page.wait_for_timeout(500)
+        enter_room(page)
+        # 사진 여러 장
+        big_png = make_png(page, "big.png", 3000, 2000, noise=True)
+        check("시험 준비: 큰 사진은 2MB 넘음", len(big_png["buffer"]) > 2 * 1024 * 1024, str(len(big_png["buffer"])))
+        page.set_input_files("#chat-image-input", [big_png, make_png(page, "small.png", 60, 40),
+                                                   {"name": "note.txt", "mimeType": "text/plain", "buffer": b"hello"}])
+        page.wait_for_timeout(2500)
+        imgs = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "image"]
+        check("사진 여러 장을 한 번에 보냄(사진 아닌 파일은 빼고)", len(imgs) == 2, str(len(imgs)))
+        check("방 목록 미리보기 '사진 2장'", page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["lastMessage"] == "📷 사진 2장을 보냈습니다.")
+        check("사진을 두 번 저장하지 않음(content 없음)", all("content" not in m for m in imgs))
+        big = [m for m in imgs if m["imageUrl"].startswith("data:image/jpeg")]
+        dims = page.evaluate("""(src) => new Promise(r => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.src = src; })""", big[0]["imageUrl"]) if big else None
+        check("큰 사진은 자동으로 줄여서(긴 변 1600px) 보냄", bool(big) and dims == [1600, 1067] and len(big[0]["imageUrl"]) < 2.8 * 1024 * 1024, str(dims))
+        check("사진이 화면에 보임", page.locator("#msg-box img.msg-image").count() >= 2)
+        page.set_input_files("#chat-image-input", [make_png(page, f"p{i}.png", 30, 30) for i in range(11)])
+        page.wait_for_timeout(2500)
+        imgs2 = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "image"]
+        check("11장 고르면 안내 후 10장만 보냄", len(imgs2) == 12 and "10장" in page.evaluate("window.__alerts")[-1], str(len(imgs2)))
+        # 대화 검색
+        page.click("#chat-header-actions button[aria-label='메뉴']")
+        page.click("#chat-menu .menu-item:has-text('대화 검색')")
+        check("⋯ 메뉴에서 대화 검색 열기", page.is_visible("#msg-search-bar"))
+        page.fill("#msg-search-input", "장보기"); page.wait_for_timeout(200)
+        visible_rows = page.evaluate("Array.from(document.querySelectorAll('#msg-box .msg-row')).filter(r => r.offsetParent !== null).map(r => r.id)")
+        check("검색어가 든 메시지만 보임", sorted(visible_rows) == ["msg--A0050", "msg--A0051"], str(visible_rows))
+        check("찾은 개수 표시", page.inner_text("#msg-search-count") == "2개")
+        check("찾은 글자에 형광펜 표시", page.locator("#msg--A0051 mark").count() == 1 and page.inner_text("#msg--A0051 mark") == "장보기")
+        check("메시지 속 <b> 같은 글자는 글자 그대로(코드 아님)", "<b>장보기</b>" in page.inner_text("#msg--A0050 .bubble-text") and page.locator("#msg--A0050 .bubble-text b").count() == 0)
+        page.fill("#msg-search-input", "<img src=x onerror=window.__pwned='search'>"); page.wait_for_timeout(200)
+        check("없는 검색어는 '찾는 내용이 없어요'", "찾는 내용이 없어요" in page.inner_text("#msg-box") and page.evaluate("window.__pwned") is None)
+        page.click("#msg-search-bar button[aria-label='검색 닫기']"); page.wait_for_timeout(200)
+        all_rows = page.evaluate("Array.from(document.querySelectorAll('#msg-box .msg-row')).filter(r => r.offsetParent !== null).length")
+        check("검색을 닫으면 모든 메시지가 다시 보임", all_rows >= 16 and page.locator("#msg-box mark").count() == 0, str(all_rows))
+        page.evaluate("openMessageSearch()"); page.fill("#msg-search-input", "장보기")
+        page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'장보기 끝!', timestamp: Date.now()})"); page.wait_for_timeout(400)
+        check("검색 중 새 메시지가 와도 검색 결과 유지", page.inner_text("#msg-search-count") == "3개")
+        page.evaluate("backToRoomList()"); enter_room(page)
+        check("다른 방으로 가면 검색 닫힘", not page.is_visible("#msg-search-bar"))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        db, acc = linked_seed()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester1"); enter_room(page)
+        page.set_input_files("#chat-image-input", [make_png(page, "small.png", 60, 40)]); page.wait_for_timeout(1000)
+        ok = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "image"]
+        check("잠근 뒤에도 사진 보내기 됨", len(ok) == 1 and not page.evaluate("window.__fakeStats.denied"))
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

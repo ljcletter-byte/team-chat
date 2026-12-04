@@ -138,6 +138,7 @@ function backToRoomList() {
     }
     currentRoomId = null;
     closeChatMenu();
+    closeMessageSearch();
 
     document.getElementById('main-layout')?.classList.remove('in-room');
 
@@ -265,7 +266,7 @@ function switchSidebarTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.remove('active'));
 
-    const titles = { chats: '대화', friends: '가족', settings: '설정' };
+    const titles = { chats: '대화', friends: peopleTabLabel(), settings: '설정' };
     const name = titles[tabName] ? tabName : 'chats';
     document.getElementById(`tab-btn-${name}`)?.classList.add('active');
     document.getElementById(`panel-${name}`)?.classList.add('active');
@@ -282,8 +283,22 @@ function switchSidebarTab(tabName) {
 // ==========================================
 // ⚙️ 설정: 내 정보·글자 크기·화면 밝기
 // ==========================================
+// 두 번째 탭 이름: 내 그룹 이름(가족·친구·회사·기타), 관리자는 "전체"
+const GROUP_LABELS = { family: '가족', friends: '친구', company: '회사', etc: '기타' };
+function peopleTabLabel() {
+    if (!currentUser) return '가족';
+    if (checkIsAdmin(currentUser)) return '전체';
+    return GROUP_LABELS[currentUser.groupId] || '기타';
+}
+
+function updatePeopleTabLabel() {
+    const btn = document.getElementById('tab-btn-friends');
+    if (btn) btn.innerHTML = `<i class="fa-solid fa-user-group"></i>${escapeHtml(peopleTabLabel())}`;
+}
+
 function updateSettingsPanel() {
     if (!currentUser) return;
+    updatePeopleTabLabel();
     const nameEl = document.getElementById('settings-name');
     const idEl = document.getElementById('settings-id');
     const avatarEl = document.getElementById('settings-avatar');
@@ -849,30 +864,43 @@ function loadFriendsList() {
         people.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko'));
 
         if (people.length === 0) {
-            listEl.innerHTML = `<div class="empty"><i class="fa-solid fa-user-group"></i><strong>아직 함께하는 분이 없어요</strong><span>관리자에게 초대 링크를 받아 가족을 초대해 보세요.</span></div>`;
+            listEl.innerHTML = `<div class="empty"><i class="fa-solid fa-user-group"></i><strong>아직 함께하는 분이 없어요</strong><span>관리자에게 초대 링크를 받아 함께할 분을 초대해 보세요.</span></div>`;
             return;
         }
 
-        const label = document.createElement('div');
-        label.className = 'section-label';
-        label.innerText = `${people.length}명`;
-        listEl.appendChild(label);
-
-        people.forEach((user) => {
+        const renderPerson = (user) => {
             const isTargetAdmin = checkIsAdmin(user);
-            const groupBadge = isSuperAdmin && user.groupId ? ` <span class="tag">${escapeHtml(groupMap[user.groupId] || '기타')}</span>` : '';
             const userDiv = document.createElement('div');
             userDiv.className = 'person-item';
             userDiv.innerHTML = `
                 <div class="avatar" style="background:${getUserAvatarColor(user.id)}">${escapeHtml(String(user.name || '?').charAt(0))}</div>
                 <div class="person-body">
-                    <div class="person-name">${escapeHtml(user.name || '')}${isTargetAdmin ? ' <i class="fa-solid fa-crown" style="color:#D69E2E;font-size:.75rem" title="관리자"></i>' : ''}${groupBadge}</div>
+                    <div class="person-name">${escapeHtml(user.name || '')}${isTargetAdmin ? ' <i class="fa-solid fa-crown" style="color:#D69E2E;font-size:.75rem" title="관리자"></i>' : ''}</div>
                     <div class="person-id">@${escapeHtml(user.id)}</div>
                 </div>
                 <button class="btn btn-soft btn-sm" onclick="startDirectChat(${jsArg(user.id)}, ${jsArg(user.name)})"><i class="fa-regular fa-comment"></i> 대화</button>
             `;
             listEl.appendChild(userDiv);
-        });
+        };
+        const addLabel = (text) => {
+            const label = document.createElement('div');
+            label.className = 'section-label';
+            label.innerText = text;
+            listEl.appendChild(label);
+        };
+
+        if (isSuperAdmin) {
+            // 관리자: 그룹별로 나눠서
+            ['family', 'friends', 'company', 'etc'].forEach((g) => {
+                const inGroup = people.filter(u => (GROUP_LABELS[u.groupId] ? u.groupId : 'etc') === g);
+                if (!inGroup.length) return;
+                addLabel(`${GROUP_LABELS[g]} ${inGroup.length}명`);
+                inGroup.forEach(renderPerson);
+            });
+        } else {
+            addLabel(`${GROUP_LABELS[currentUser.groupId] || '기타'} ${people.length}명`);
+            people.forEach(renderPerson);
+        }
     });
 }
 
@@ -986,6 +1014,7 @@ async function enterChatRoom(roomId, roomTitle) {
 
     document.getElementById('main-layout')?.classList.add('in-room');
     closeChatMenu();
+    closeMessageSearch();
 
     const inputEl = document.getElementById('chat-input-text');
     if (inputEl && !inputEl.dataset.typingBound) {
@@ -1028,6 +1057,7 @@ async function enterChatRoom(roomId, roomTitle) {
                 <button class="icon-btn" onclick="toggleChatMenu(event)" aria-label="메뉴" title="메뉴"><i class="fa-solid fa-ellipsis"></i></button>
                 <div id="chat-menu" class="menu hidden" role="menu">
                     <button class="menu-item" onclick="closeChatMenu(); toggleInviteMemberModal()"><i class="fa-solid fa-user-plus"></i>대화상대 초대</button>
+                    <button class="menu-item" onclick="closeChatMenu(); openMessageSearch()"><i class="fa-solid fa-magnifying-glass"></i>대화 검색</button>
                     <button class="menu-item" onclick="closeChatMenu(); toggleScheduleModal()"><i class="fa-regular fa-calendar"></i>함께 보는 일정</button>
                     <div class="menu-sep"></div>
                     ${exitItem}
@@ -1221,6 +1251,7 @@ function listenMessages(roomId) {
             renderedMessages[msgId] = {
                 senderName: msg.senderName || '알 수 없음',
                 text: msg.isDeleted ? '' : (msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
+                searchText: msg.isDeleted ? '' : String(msg.text || msg.fileName || ''),
                 replyText: msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
                 isMe,
                 isDeleted: !!msg.isDeleted
@@ -1233,6 +1264,7 @@ function listenMessages(roomId) {
 
             msgDiv.className = `msg-row ${isMe ? 'me' : 'other'} ${sameGroupAsPrev ? 'cont' : ''}`;
             msgDiv.dataset.msgId = msgId;
+            msgDiv.dataset.sender = isMe ? '나' : (msg.senderName || '알 수 없음');
             msgDiv.innerHTML = `
                 ${isMe ? '' : (showAvatar
                     ? `<div class="avatar avatar-sm" style="background:${userColor}">${escapeHtml((msg.senderName || '알').charAt(0))}</div>`
@@ -1252,7 +1284,83 @@ function listenMessages(roomId) {
             msgBox.appendChild(msgDiv);
         });
         msgBox.scrollTop = msgBox.scrollHeight;
+        if (isMessageSearchOpen()) applyMessageSearch();
     });
+}
+
+// ==========================================
+// 🔍 대화 검색 (불러온 최근 100개 메시지 안에서)
+// ==========================================
+function isMessageSearchOpen() {
+    const bar = document.getElementById('msg-search-bar');
+    return !!bar && !bar.classList.contains('hidden');
+}
+
+function openMessageSearch() {
+    const bar = document.getElementById('msg-search-bar');
+    if (!bar) return;
+    bar.classList.remove('hidden');
+    const input = document.getElementById('msg-search-input');
+    if (input) { input.value = ''; input.focus(); }
+    applyMessageSearch();
+}
+
+function closeMessageSearch() {
+    const bar = document.getElementById('msg-search-bar');
+    if (bar) bar.classList.add('hidden');
+    const input = document.getElementById('msg-search-input');
+    if (input) input.value = '';
+    applyMessageSearch();
+}
+
+function highlightText(raw, q) {
+    if (!q) return escapeHtml(raw);
+    const lower = raw.toLowerCase();
+    let out = '', i = 0;
+    while (true) {
+        const at = lower.indexOf(q, i);
+        if (at < 0) break;
+        out += escapeHtml(raw.slice(i, at)) + '<mark>' + escapeHtml(raw.slice(at, at + q.length)) + '</mark>';
+        i = at + q.length;
+    }
+    return out + escapeHtml(raw.slice(i));
+}
+
+function applyMessageSearch() {
+    const box = document.getElementById('msg-box');
+    if (!box) return;
+    const input = document.getElementById('msg-search-input');
+    const q = isMessageSearchOpen() && input ? input.value.trim().toLowerCase() : '';
+    const countEl = document.getElementById('msg-search-count');
+    let hits = 0;
+
+    box.querySelectorAll('.msg-row').forEach((row) => {
+        const info = renderedMessages[row.dataset.msgId] || {};
+        const raw = info.searchText || '';
+        const match = !!q && raw.toLowerCase().includes(q);
+        row.classList.toggle('search-hidden', !!q && !match);
+        row.classList.toggle('search-hit', match);
+        if (match) hits++;
+        const textEl = row.querySelector('.bubble-text');
+        if (textEl && raw) textEl.innerHTML = highlightText(raw, match ? q : '');
+    });
+    box.querySelectorAll('.date-divider, .msg-system').forEach((el) => el.classList.toggle('search-hidden', !!q));
+    box.classList.toggle('searching', !!q);
+
+    let empty = document.getElementById('msg-search-empty');
+    if (q && hits === 0) {
+        if (!empty) {
+            empty = document.createElement('div');
+            empty.id = 'msg-search-empty';
+            empty.className = 'empty';
+            box.appendChild(empty);
+        }
+        empty.innerText = '찾는 내용이 없어요. (최근 100개 메시지 안에서 찾습니다)';
+    } else if (empty) {
+        empty.remove();
+    }
+    if (countEl) countEl.innerText = q ? `${hits}개` : '';
+    if (q) box.scrollTop = box.scrollHeight;
 }
 
 // ==========================================
@@ -1555,45 +1663,95 @@ async function sendLocationMessage() {
     }
 }
 
-function sendImageMessage(fileInput) {
+// 📷 사진 보내기: 여러 장을 한 번에, 큰 사진은 자동으로 줄여서(긴 변 1600px, JPEG) 보냅니다
+const MAX_PHOTOS_AT_ONCE = 10;
+const MAX_PHOTO_SIDE = 1600;
+const MAX_PHOTO_DATA_CHARS = 2.8 * 1024 * 1024; // base64 글자 수 기준 약 2MB
+
+function readFileAsDataURL(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+    });
+}
+
+function loadImageElement(src) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('image load failed'));
+        img.src = src;
+    });
+}
+
+async function shrinkImage(file) {
+    const dataUrl = await readFileAsDataURL(file);
+    if (file.type === 'image/gif') return dataUrl; // 움직이는 사진은 그대로
+    const img = await loadImageElement(dataUrl);
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(w, h));
+    if (scale === 1 && file.size <= 500 * 1024) return dataUrl; // 이미 작은 사진
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height); // 투명 배경은 흰색으로
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.82);
+}
+
+let sendingPhotos = false;
+async function sendImageMessage(fileInput) {
     const inputEl = (fileInput && fileInput.files) ? fileInput : document.getElementById('chat-image-input');
     if (!inputEl || !inputEl.files || !inputEl.files.length) return;
-
-    const file = inputEl.files[0];
-    if (!file || !currentRoomId || !currentUser) return alert("대화방에 먼저 입장해 주세요.");
-
-    if (file.size > 2 * 1024 * 1024) {
-        alert("이미지는 2MB 이하만 전송 가능합니다.");
-        inputEl.value = '';
-        return;
+    let files = Array.from(inputEl.files).filter(f => f && f.type && f.type.startsWith('image/'));
+    inputEl.value = '';
+    if (!currentRoomId || !currentUser) return alert("대화방에 먼저 입장해 주세요.");
+    if (!files.length) return alert("사진 파일만 보낼 수 있습니다.");
+    if (sendingPhotos) return;
+    if (files.length > MAX_PHOTOS_AT_ONCE) {
+        alert(`사진은 한 번에 ${MAX_PHOTOS_AT_ONCE}장까지 보낼 수 있어요. 앞의 ${MAX_PHOTOS_AT_ONCE}장만 보냅니다.`);
+        files = files.slice(0, MAX_PHOTOS_AT_ONCE);
     }
 
-    const reader = new FileReader();
-    reader.onload = async function (e) {
-        const base64Image = e.target.result;
-        const now = Date.now();
-
-        try {
-            await database.ref(`messages/${currentRoomId}`).push({
-                senderId: currentUser.id,
-                senderName: currentUser.name,
-                type: 'image',
-                imageUrl: base64Image,
-                content: base64Image,
-                timestamp: now
-            });
-
-            await database.ref(`rooms/${currentRoomId}`).update({
-                lastMessage: "📷 사진을 보냈습니다.",
-                lastTimestamp: now
-            });
-
-            inputEl.value = '';
-        } catch (err) {
-            console.error("이미지 전송 실패:", err);
+    sendingPhotos = true;
+    const attachBtn = document.querySelector('.attach-btn');
+    if (attachBtn) attachBtn.classList.add('busy');
+    const roomId = currentRoomId;
+    let sent = 0, failed = 0, lastTs = 0;
+    try {
+        for (const file of files) {
+            try {
+                const dataUrl = await shrinkImage(file);
+                if (!dataUrl || dataUrl.length > MAX_PHOTO_DATA_CHARS) { failed++; continue; }
+                lastTs = Date.now();
+                await database.ref(`messages/${roomId}`).push({
+                    senderId: currentUser.id,
+                    senderName: currentUser.name,
+                    type: 'image',
+                    imageUrl: dataUrl,
+                    timestamp: lastTs
+                });
+                sent++;
+            } catch (err) {
+                console.error("사진 전송 실패:", err);
+                failed++;
+            }
         }
-    };
-    reader.readAsDataURL(file);
+        if (sent > 0) {
+            await database.ref(`rooms/${roomId}`).update({
+                lastMessage: sent > 1 ? `📷 사진 ${sent}장을 보냈습니다.` : "📷 사진을 보냈습니다.",
+                lastTimestamp: lastTs
+            });
+        }
+        if (failed > 0) alert(`사진 ${failed}장은 보내지 못했습니다. (너무 크거나 열 수 없는 파일)`);
+    } finally {
+        sendingPhotos = false;
+        if (attachBtn) attachBtn.classList.remove('busy');
+    }
 }
 
 function triggerFileUpload() {

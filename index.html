@@ -171,6 +171,14 @@
                         <div id="chat-header-actions"></div>
                     </div>
 
+                    <!-- 대화 검색 -->
+                    <div id="msg-search-bar" class="msg-search-bar hidden">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <input type="search" id="msg-search-input" placeholder="이 대화방에서 찾기" autocomplete="off" oninput="applyMessageSearch()">
+                        <span id="msg-search-count"></span>
+                        <button class="icon-btn" onclick="closeMessageSearch()" aria-label="검색 닫기"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+
                     <!-- 공유 일정 -->
                     <div id="schedule-modal" class="hidden">
                         <div class="panel-head">
@@ -191,7 +199,7 @@
 
                     <div class="chat-input-area">
                         <label for="chat-image-input" class="icon-btn attach-btn" aria-label="사진 보내기" title="사진 보내기"><i class="fa-regular fa-image"></i></label>
-                        <input type="file" id="chat-image-input" accept="image/*" style="display:none;" onchange="sendImageMessage(this)">
+                        <input type="file" id="chat-image-input" accept="image/*" multiple style="display:none;" onchange="sendImageMessage(this)">
                         <button class="icon-btn" id="send-location-btn" onclick="sendLocationMessage()" aria-label="위치 보내기" title="위치 보내기"><i class="fa-solid fa-location-dot"></i></button>
                         <input type="text" id="chat-input-text" placeholder="메시지 입력" enterkeyhint="send" autocomplete="off" onkeypress="if(event.key === 'Enter') sendTextMessage()">
                         <button class="chat-input-btn" onclick="sendTextMessage()" aria-label="보내기" title="보내기"><i class="fa-solid fa-arrow-up"></i></button>

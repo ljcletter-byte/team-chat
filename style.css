@@ -701,3 +701,18 @@ button.settings-row:hover { background: var(--fill); }
 .admin-reset-btn { background: var(--accent-soft); color: var(--accent-text); }
 .admin-kick-btn { background: var(--danger-soft); color: var(--danger); }
 .admin-user-note { font-size: .75rem; color: var(--text-muted); }
+
+/* 대화 검색 */
+.msg-search-bar { display: flex; align-items: center; gap: .5rem; padding: .375rem .5rem .375rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); color: var(--text-muted); flex-shrink: 0; }
+.msg-search-bar input { flex: 1; min-width: 0; height: 2.25rem; border: none; outline: none; background: var(--fill); border-radius: 10px; padding: 0 .75rem; font-size: .9375rem; color: var(--text); }
+#msg-search-count { font-size: .8125rem; font-weight: 700; color: var(--accent-text); white-space: nowrap; }
+.search-hidden { display: none !important; }
+.message-area.searching .msg-row { margin-top: .75rem; }
+.message-area.searching .msg-row .avatar-spacer { visibility: hidden; }
+.bubble mark { background: #FFE58A; color: #1E2622; border-radius: 3px; padding: 0 1px; }
+.attach-btn.busy { opacity: .4; pointer-events: none; }
+.message-area.searching .msg-name { display: none; }
+.message-area.searching .msg-row::before { content: attr(data-sender); display: block; width: 100%; font-size: .75rem; font-weight: 600; color: var(--text-sub); margin-bottom: .125rem; }
+.message-area.searching .msg-row { flex-wrap: wrap; }
+.message-area.searching .msg-row.me::before { text-align: right; }
+.message-area.searching .msg-row .avatar, .message-area.searching .msg-row .avatar-spacer { display: none; }

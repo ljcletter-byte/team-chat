@@ -1260,6 +1260,7 @@ async function enterChatRoom(roomId, roomTitle) {
                     <button class="menu-item" onclick="closeChatMenu(); openNoticeEditor()"><i class="fa-solid fa-bullhorn"></i>공지 쓰기</button>
                     <button class="menu-item" onclick="closeChatMenu(); openPollCreator()"><i class="fa-solid fa-square-poll-horizontal"></i>투표 만들기</button>
                     <button class="menu-item" onclick="closeChatMenu(); openMessageSearch()"><i class="fa-solid fa-magnifying-glass"></i>대화 검색</button>
+                    <button class="menu-item" onclick="closeChatMenu(); openGallery()"><i class="fa-regular fa-images"></i>사진 모아보기</button>
                     <button class="menu-item" onclick="closeChatMenu(); toggleScheduleModal()"><i class="fa-regular fa-calendar"></i>함께 보는 일정</button>
                     <div class="menu-sep"></div>
                     ${exitItem}
@@ -1438,7 +1439,7 @@ function listenMessages(roomId) {
                 contentHtml = `<div class="bubble deleted"><i class="fa-solid fa-ban"></i> 삭제된 메시지입니다.</div>`;
             } else if (isImageMsg) {
                 contentHtml = imgSrc
-                    ? `<img class="msg-image bubble-target" src="${escapeHtml(imgSrc)}" alt="사진" onclick="openImageViewer(this.src)">`
+                    ? `<img class="msg-image bubble-target" src="${escapeHtml(imgSrc)}" alt="사진" onclick="openRoomPhoto(${jsArg(msgId)})">`
                     : `<div class="bubble deleted"><i class="fa-regular fa-image"></i> 사진을 표시할 수 없습니다.</div>`;
             } else if (msg.type === 'location') {
                 contentHtml = renderLocationBubble(msg);
@@ -1466,6 +1467,8 @@ function listenMessages(roomId) {
                 senderName: msg.senderName || '알 수 없음',
                 myReaction: (msg.reactions && currentUser && REACTION_EMOJI[msg.reactions[currentUser.id]]) ? msg.reactions[currentUser.id] : null,
                 text: msg.isDeleted ? '' : (msg.type === 'sticker' ? stickerChar(msg.sticker) : msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
+                imgSrc: (!msg.isDeleted && isImageMsg && imgSrc) ? imgSrc : '',
+                timestamp: msg.timestamp || 0,
                 searchText: msg.isDeleted ? '' : (msg.type === 'poll' ? pollQuestion(msg) : String(msg.text || msg.fileName || '')),
                 noticeText: (!msg.isDeleted && !msg.type && typeof msg.text === 'string') ? msg.text : '',
                 replyText: msg.type === 'poll' ? `📊 ${pollQuestion(msg)}` : msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
@@ -2881,21 +2884,121 @@ async function deleteSharedSchedule(schedId) {
 // 🔲 모달 및 UI 제어 함수
 // ==========================================
 
-function openImageViewer(src) {
-    const modal = document.getElementById('image-viewer-modal');
-    const img = document.getElementById('image-viewer-img');
-    if (modal && img) {
-        img.src = src;
-        modal.style.display = 'flex';
+// ==========================================
+// 🖼️ 사진 모아보기 + 크게 보기(이전·다음·저장)
+// ==========================================
+let viewerList = [];
+let viewerIndex = 0;
+
+function roomPhotos() {
+    return Object.keys(renderedMessages)
+        .map(id => ({ id, src: renderedMessages[id].imgSrc, ts: renderedMessages[id].timestamp, by: renderedMessages[id].senderName }))
+        .filter(p => p.src)
+        .sort((a, b) => a.ts - b.ts);
+}
+
+function openGallery() {
+    const modal = document.getElementById('gallery-modal');
+    const grid = document.getElementById('gallery-grid');
+    if (!modal || !grid) return;
+    const photos = roomPhotos();
+    document.getElementById('gallery-count').innerText = photos.length ? `${photos.length}장` : '';
+    if (!photos.length) {
+        grid.innerHTML = '<div class="empty"><i class="fa-regular fa-images"></i><strong>아직 사진이 없어요</strong><span>최근 100개 메시지 안의 사진을 모아 보여 드려요.</span></div>';
     } else {
-        window.open(src, '_blank');
+        grid.innerHTML = '';
+        photos.slice().reverse().forEach((p) => {
+            const btn = document.createElement('button');
+            btn.className = 'gallery-thumb';
+            btn.setAttribute('aria-label', `${p.by || ''} 사진 크게 보기`);
+            const img = document.createElement('img');
+            img.src = p.src;
+            img.alt = '';
+            img.loading = 'lazy';
+            btn.appendChild(img);
+            btn.onclick = () => openRoomPhoto(p.id);
+            grid.appendChild(btn);
+        });
     }
+    modal.style.display = 'flex';
+}
+
+function closeGallery() {
+    const modal = document.getElementById('gallery-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function openRoomPhoto(msgId) {
+    const photos = roomPhotos();
+    const i = photos.findIndex(p => p.id === msgId);
+    if (i < 0) return;
+    viewerList = photos;
+    viewerIndex = i;
+    showViewerPhoto();
+    document.getElementById('image-viewer-modal').style.display = 'flex';
+}
+
+function openImageViewer(src) {
+    viewerList = [{ id: '', src, ts: 0, by: '' }];
+    viewerIndex = 0;
+    showViewerPhoto();
+    const modal = document.getElementById('image-viewer-modal');
+    if (modal) modal.style.display = 'flex';
+}
+
+function showViewerPhoto() {
+    const p = viewerList[viewerIndex];
+    if (!p) return;
+    const img = document.getElementById('image-viewer-img');
+    if (img) img.src = p.src;
+    const many = viewerList.length > 1;
+    const counter = document.getElementById('viewer-counter');
+    if (counter) counter.innerText = many ? `${viewerIndex + 1} / ${viewerList.length}` : '';
+    const prev = document.getElementById('viewer-prev'), next = document.getElementById('viewer-next');
+    if (prev) prev.style.visibility = many && viewerIndex > 0 ? 'visible' : 'hidden';
+    if (next) next.style.visibility = many && viewerIndex < viewerList.length - 1 ? 'visible' : 'hidden';
+    const save = document.getElementById('viewer-save');
+    if (save) {
+        save.href = p.src;
+        const dt = p.ts ? new Date(p.ts) : new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        save.download = `photo-${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}-${pad(dt.getHours())}${pad(dt.getMinutes())}${pad(dt.getSeconds())}.jpg`;
+    }
+}
+
+function viewerStep(delta, event) {
+    if (event) event.stopPropagation();
+    const n = viewerIndex + delta;
+    if (n < 0 || n >= viewerList.length) return;
+    viewerIndex = n;
+    showViewerPhoto();
 }
 
 function closeImageViewer() {
     const modal = document.getElementById('image-viewer-modal');
     if (modal) modal.style.display = 'none';
 }
+
+(function bindViewerSwipe() {
+    let sx = 0, sy = 0;
+    document.addEventListener('touchstart', (e) => {
+        if (!e.target.closest || !e.target.closest('#image-viewer-modal')) return;
+        sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+    }, { passive: true });
+    document.addEventListener('touchend', (e) => {
+        if (!e.target.closest || !e.target.closest('#image-viewer-modal')) return;
+        const t = e.changedTouches[0];
+        const dx = t.clientX - sx, dy = t.clientY - sy;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) viewerStep(dx < 0 ? 1 : -1);
+    }, { passive: true });
+    document.addEventListener('keydown', (e) => {
+        const modal = document.getElementById('image-viewer-modal');
+        if (!modal || modal.style.display !== 'flex') return;
+        if (e.key === 'ArrowLeft') viewerStep(-1);
+        else if (e.key === 'ArrowRight') viewerStep(1);
+        else if (e.key === 'Escape') closeImageViewer();
+    });
+})();
 
 function toggleChangePwModal() {
     const modal = document.getElementById('change-pw-modal');

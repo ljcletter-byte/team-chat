@@ -304,7 +304,19 @@
         </div>
     </div>
 
-    <!-- 투표 만들기 -->
+    <!-- 사진 모아보기 -->
+    <div id="gallery-modal" class="modal-overlay" style="display:none;" onclick="if (event.target === this) closeGallery()">
+        <div class="modal-card wide gallery-card">
+            <div class="modal-head">
+                <h3 class="modal-title"><i class="fa-regular fa-images" style="color:var(--accent)"></i> 사진 모아보기 <span id="gallery-count" class="gallery-count"></span></h3>
+                <button class="icon-btn" onclick="closeGallery()" aria-label="닫기"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="gallery-grid" class="gallery-grid"></div>
+            <p class="field-hint" style="margin-bottom:0">최근 100개 메시지 안의 사진이에요. 누르면 크게 보고 저장할 수 있어요.</p>
+        </div>
+    </div>
+
+        <!-- 투표 만들기 -->
     <div id="poll-modal" class="modal-overlay" style="display:none;">
         <div class="modal-card">
             <h3 class="modal-title"><i class="fa-solid fa-square-poll-horizontal" style="color:var(--accent)"></i> 투표 만들기</h3>
@@ -368,7 +380,14 @@
 
     <!-- 사진 크게 보기 -->
     <div id="image-viewer-modal" onclick="closeImageViewer()">
-        <img id="image-viewer-img" src="" alt="확대 사진" />
+        <div class="viewer-top" onclick="event.stopPropagation()">
+            <span id="viewer-counter"></span>
+            <a id="viewer-save" class="viewer-btn" href="#" download onclick="event.stopPropagation()" aria-label="사진 저장"><i class="fa-solid fa-download"></i> 저장</a>
+            <button class="viewer-btn" onclick="closeImageViewer()" aria-label="닫기"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <button id="viewer-prev" class="viewer-nav prev" onclick="viewerStep(-1, event)" aria-label="이전 사진"><i class="fa-solid fa-chevron-left"></i></button>
+        <img id="image-viewer-img" src="" alt="확대 사진" onclick="event.stopPropagation()" />
+        <button id="viewer-next" class="viewer-nav next" onclick="viewerStep(1, event)" aria-label="다음 사진"><i class="fa-solid fa-chevron-right"></i></button>
     </div>
 
     <!-- 관리자 센터 -->

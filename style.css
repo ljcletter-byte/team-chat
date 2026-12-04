@@ -817,3 +817,18 @@ button.msg-unread:hover { text-decoration: underline; }
 .poll-foot { font-size: .75rem; color: var(--text-muted); margin-top: .5rem; }
 .poll-close { font-size: .75rem; font-weight: 700; color: var(--danger); text-decoration: underline; padding: 0; }
 .poll-options-edit { display: flex; flex-direction: column; }
+
+/* 사진 모아보기 / 크게 보기 */
+.gallery-card { max-width: 520px; }
+.gallery-count { font-size: .875rem; color: var(--text-muted); font-weight: 600; }
+.gallery-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; max-height: 60dvh; overflow-y: auto; border-radius: 10px; }
+.gallery-thumb { aspect-ratio: 1; padding: 0; overflow: hidden; background: var(--fill); }
+.gallery-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gallery-grid .empty { grid-column: 1 / -1; }
+.viewer-top { position: absolute; top: calc(.5rem + var(--safe-top)); left: .75rem; right: .5rem; display: flex; align-items: center; gap: .5rem; color: #fff; z-index: 2; }
+#viewer-counter { flex: 1; font-size: .9375rem; font-weight: 600; }
+.viewer-btn { display: inline-flex; align-items: center; gap: .375rem; height: 2.5rem; min-width: 2.5rem; justify-content: center; padding: 0 .75rem; border-radius: 999px; background: rgba(255,255,255,.15); color: #fff; font-size: .9375rem; font-weight: 600; text-decoration: none; }
+.viewer-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 2.75rem; height: 2.75rem; border-radius: 50%; background: rgba(255,255,255,.15); color: #fff; font-size: 1.125rem; z-index: 2; }
+.viewer-nav.prev { left: .5rem; }
+.viewer-nav.next { right: .5rem; }
+@media (hover: none) { .viewer-nav { background: rgba(0,0,0,.25); } }

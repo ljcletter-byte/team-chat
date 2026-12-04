@@ -17,6 +17,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
 BASE = "https://app.test/team-chat/"
 FAKE_FB = (TESTS / "rules-engine.js").read_text(encoding="utf-8") + "\n" + (TESTS / "fake-firebase.js").read_text(encoding="utf-8")
+TINY_PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                         "1f15c4890000000d49444154789c6360f8cf00000301010018dd8db00000000049454e44ae426082")
 RULES = json.loads((ROOT / "database.rules.json").read_text(encoding="utf-8"))
 PW = "test1234"
 PW_HASH = hashlib.sha256(PW.encode()).hexdigest()
@@ -138,6 +140,9 @@ def new_page(browser, db=None, rules=False, accounts=None):
                 ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
                 return route.fulfill(status=200, body=f.read_bytes(), content_type=ctype)
             return route.fulfill(status=404, body="not found")
+        if url.startswith("https://fonts.gstatic.com/s/e/notoemoji/latest/"):
+            # 움직이는 이모지 대신 1x1 그림 (바깥 접속 없음)
+            return route.fulfill(status=200, body=TINY_PNG, content_type="image/png")
         if url.startswith("data:"):
             return route.continue_()
         outside_requests.append(url)
@@ -1013,6 +1018,96 @@ def main():
         page.set_input_files("#chat-image-input", [make_png(page, "small.png", 60, 40)]); page.wait_for_timeout(1000)
         ok = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "image"]
         check("잠근 뒤에도 사진 보내기 됨", len(ok) == 1 and not page.evaluate("window.__fakeStats.denied"))
+        ctx.close()
+
+        print("[14] 큰 이모지·스티커·공감·축하 효과")
+        db = seed()
+        msgs14 = {"-A0060": "😂", "-A0061": "👍🎉", "-A0062": "안녕 😂", "-A0063": "🫠",
+                  "-A0064": "생일 축하해 🎂"}
+        for k, t in msgs14.items():
+            db["messages"]["-Room0001"][k] = {"senderId": "tester2", "senderName": "가짜아빠", "text": t, "timestamp": NOW - 500 + int(k[-1])}
+        db["messages"]["-Room0001"]["-A0065"] = {"senderId": "tester2", "senderName": "가짜아빠", "type": "sticker", "sticker": "../../evil", "timestamp": NOW - 400}
+        db["messages"]["-Room0001"]["-A0066"] = {"senderId": "tester2", "senderName": "가짜아빠", "text": "공감 받을 글", "timestamp": NOW - 300,
+                                                 "reactions": {"tester3": "heart", "tester2": "evil<script>"}}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        page.wait_for_timeout(300)
+        src = page.get_attribute("#msg--A0060 .sticker img", "src") if page.locator("#msg--A0060 .sticker img").count() else ""
+        check("이모지 하나(😂)는 말풍선 없이 움직이는 이모지로", src == "https://fonts.gstatic.com/s/e/notoemoji/latest/1f602/512.webp"
+              and page.locator("#msg--A0060 .bubble").count() == 0, src)
+        check("이모지 두세 개는 말풍선 없이 크게", page.locator("#msg--A0061 .big-emoji.n2").count() == 1 and page.locator("#msg--A0061 .bubble").count() == 0)
+        check("글자와 섞이면 보통 말풍선", page.locator("#msg--A0062 .bubble").count() == 1 and page.locator("#msg--A0062 .big-emoji").count() == 0)
+        check("움직이는 버전이 없는 이모지는 크게만", page.locator("#msg--A0063 .big-emoji.n1").count() == 1)
+        check("예전 축하 메시지는 들어갈 때 효과 안 터짐", page.locator("#confetti-layer").count() == 0)
+        check("이상한 스티커 값은 그림 대신 '스티커'", page.locator("#msg--A0065 img").count() == 0 and "스티커" in page.inner_text("#msg--A0065"))
+        chips = page.locator("#msg--A0066 .react-chip").all_inner_texts()
+        check("공감 표시(이상한 값은 무시)", ["".join(c.split()) for c in chips] == ["❤️1"], str(chips))
+        # 공감하기
+        page.dispatch_event("#msg--A0066 .bubble", "contextmenu"); page.wait_for_timeout(100)
+        check("길게 누르면 공감 5가지", page.locator("#msg-action-sheet .react-btn").count() == 5)
+        page.click("#msg-action-sheet .react-btn[data-react=heart]"); page.wait_for_timeout(300)
+        r = page.evaluate("__fakeDump()")["messages"]["-Room0001"]["-A0066"]["reactions"]
+        check("공감 누르면 저장, 숫자 2", r.get("tester1") == "heart" and "2" in page.inner_text("#msg--A0066 .react-chip.mine"))
+        page.click("#msg--A0066 .react-chip.mine"); page.wait_for_timeout(300)
+        r = page.evaluate("__fakeDump()")["messages"]["-Room0001"]["-A0066"]["reactions"]
+        check("내 공감을 다시 누르면 취소", "tester1" not in r and page.locator("#msg--A0066 .react-chip.mine").count() == 0)
+        page.dispatch_event("#msg--A0066 .bubble", "contextmenu"); page.click("#msg-action-sheet .react-btn[data-react=laugh]"); page.wait_for_timeout(300)
+        page.dispatch_event("#msg--A0066 .bubble", "contextmenu"); page.wait_for_timeout(100)
+        check("공감 창에 내 공감이 표시됨", page.locator("#msg-action-sheet .react-btn.mine[data-react=laugh]").count() == 1)
+        page.click("#msg-action-sheet .react-btn[data-react=wow]"); page.wait_for_timeout(300)
+        r = page.evaluate("__fakeDump()")["messages"]["-Room0001"]["-A0066"]["reactions"]
+        check("다른 공감을 누르면 바뀜(한 사람 하나)", r.get("tester1") == "wow")
+        # 스티커
+        page.click("#sticker-btn")
+        check("😊 버튼으로 스티커 창 열림", page.is_visible("#sticker-panel") and page.locator("#sticker-panel .sticker-grid[data-grid='0'] .sticker-pick").count() == 12
+              and "CC BY 4.0" in page.inner_text("#sticker-panel"))
+        page.click("#sticker-panel .sticker-tab[data-tab='3']")
+        check("스티커 창 탭 바꾸기", page.locator("#sticker-panel .sticker-grid[data-grid='3'] .sticker-pick").first.is_visible())
+        page.click("#sticker-panel .sticker-pick[data-code='1f44d']"); page.wait_for_timeout(400)
+        st = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "sticker" and m.get("senderId") == "tester1"]
+        check("스티커 보내기", len(st) == 1 and st[0]["sticker"] == "1f44d"
+              and page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["lastMessage"] == "👍 스티커")
+        check("보낸 스티커가 움직이는 이모지로 보임", page.locator("#msg-box .msg-row.me .sticker img[src$='1f44d/512.webp']").count() == 1)
+        page.click("#sticker-btn")
+        check("다시 누르면 스티커 창 닫힘", not page.is_visible("#sticker-panel"))
+        # 축하 효과
+        page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'엄마 생일 축하해요!', timestamp: Date.now()})")
+        page.wait_for_timeout(400)
+        check("새 축하 메시지가 오면 꽃가루", page.locator("#confetti-layer .confetti").count() == 70)
+        page.wait_for_timeout(3700)
+        check("꽃가루는 잠시 뒤 사라짐", page.locator("#confetti-layer").count() == 0)
+        page.evaluate("setEffects(false)")
+        send(page, "축하합니다")
+        page.wait_for_timeout(300)
+        check("설정에서 축하 효과를 끄면 안 터짐", page.locator("#confetti-layer").count() == 0)
+        page.evaluate("backToRoomList(); switchSidebarTab('settings')"); page.wait_for_timeout(200)
+        check("설정에 축하 효과 켜기/끄기", page.locator("#effects-control .seg-btn.active[data-effects=off]").count() == 1)
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        # 잠근 뒤: 공감·스티커
+        db, acc = linked_seed()
+        db["rooms"]["-Room0003"] = {"title": "가짜 둘만의 방", "createdBy": "tester1", "createdAt": NOW, "lastTimestamp": NOW,
+                                     "members": {"tester1": True, "tester2": True}, "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"}}
+        db["messages"]["-Room0003"] = {"-A0001": {"senderId": "tester1", "senderName": "가짜엄마", "text": "비밀", "timestamp": NOW}}
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester1"); enter_room(page)
+        page.dispatch_event("#msg--A0002 .bubble", "contextmenu"); page.click("#msg-action-sheet .react-btn[data-react=like]"); page.wait_for_timeout(300)
+        page.click("#sticker-btn"); page.click("#sticker-panel .sticker-pick[data-code='1f600']"); page.wait_for_timeout(300)
+        d = page.evaluate("__fakeDump()")
+        check("잠근 뒤: 남의 메시지에 공감·스티커 보내기 됨", d["messages"]["-Room0001"]["-A0002"].get("reactions", {}).get("tester1") == "like"
+              and any(m.get("type") == "sticker" for m in d["messages"]["-Room0001"].values()) and not page.evaluate("window.__fakeStats.denied"),
+              str(page.evaluate("window.__fakeStats.denied")))
+        page.evaluate("backToRoomList()")
+        ctx.close()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester3")
+        check("잠근 뒤: 남의 이름으로 공감 못 함", attempt(page, "await database.ref('messages/-Room0001/-A0002/reactions/tester1').set('heart')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 정해진 5가지 말고는 못 넣음", attempt(page, "await database.ref('messages/-Room0001/-A0002/reactions/tester3').set('<b>x</b>')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 참여 안 한 방 메시지엔 공감 못 함", attempt(page, "await database.ref('messages/-Room0003/-A0001/reactions/tester3').set('heart')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 공감으로 없는 메시지를 만들지 못함", attempt(page, "await database.ref('messages/-Room0001/-NOPE/reactions/tester3').set('heart')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 공감하면서 글 내용을 바꾸지 못함", attempt(page, "await database.ref('messages/-Room0001/-A0002').update({text: '바뀜', 'reactions/tester3': 'heart'})") == "PERMISSION_DENIED")
+        check("잠근 뒤: 내 공감은 됨(대조 시험)", attempt(page, "await database.ref('messages/-Room0001/-A0002/reactions/tester3').set('sad')") == "ok")
         ctx.close()
 
         # 일반 회원은 관리자 아님

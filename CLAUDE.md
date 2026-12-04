@@ -20,7 +20,7 @@
 ## 구조
 
 - 순수 HTML/CSS/JS, 빌드 도구 없음.
-- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2700줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
+- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2900줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
   database.rules.json(보안 규칙 — 콘솔에 붙여 넣는 원본), tests/(시험).
 - Firebase 8.10.1(옛 firebase.xxx() 방식, gstatic CDN)의 app·database(Realtime Database)·messaging을 씁니다. 프로젝트 ID my-team-chat-2712e.
 - Firebase 설정값(apiKey 등)은 웹앱용 공개 식별자이며 비밀이 아닙니다. index.html과 firebase-messaging-sw.js에 같은 값이 한 번씩 들어 있어서 바꿀 때는 둘 다 고칩니다.
@@ -44,6 +44,15 @@
   표시는 renderLocationBubble: 작은 지도(OpenStreetMap 지도 조각 tile.openstreetmap.org, 확대 16, 2x2 이내, 출처 표시) + 카카오맵·구글 지도 링크.
   위도·경도는 validLatLng로 숫자·범위를 확인하고 아니면 "위치를 표시할 수 없습니다". 실시간 위치 공유는 없음(웹 앱은 화면이 꺼지면 위치 갱신 불가).
   지도 API 키는 쓰지 않습니다. OSM 지도 조각은 가벼운 사용만 허용되므로 사용량이 많아지면 다른 지도 서비스로 바꿔야 합니다.
+- 이모티콘 효과(2026-12-04, 사용자 선택: 네 가지 모두 + 움직이는 이모지):
+  - 큰 이모지: 글이 이모지 1~3개뿐이면 말풍선 없이 크게(emojiOnlyCount, .big-emoji.n1~3). 하나뿐이고 움직이는 버전이 있으면 스티커처럼 움직이게.
+  - 스티커: 입력칸 😊(#sticker-btn) → #sticker-panel(웃음·사랑·기분·응원 탭, 46개, STICKER_GROUPS). 메시지 type:'sticker' + sticker(코드, 예 '1f602').
+    그림은 Google Noto Emoji Animation(CC BY 4.0) https://fonts.gstatic.com/s/e/notoemoji/latest/{코드}/512.webp — 스티커 창에 출처 표시 필수.
+    목록에 없는 코드는 그리지 않음("스티커"), 그림을 못 불러오면 보통 이모지 글자로.
+  - 공감: 길게 누르기 시트 위쪽 ❤️👍😂😮😢 → messages/{방}/{메시지}/reactions/{내 아이디} = heart|like|laugh|wow|sad(한 사람 하나, 다시 누르면 취소).
+    말풍선 아래 .reactions 칩(내 공감은 초록). 규칙: 그 방 사람만, 내 이름으로만, 5가지 값만, 있는 메시지에만.
+  - 축하 효과: 방에 들어온 뒤 온 새 메시지(내 것 포함)에 생일 축하·축하해·🎉·🎂 등이 있으면 꽃가루(launchConfetti, 70개, 3.6초).
+    설정 → 화면 → 축하 효과 켜기/끄기(localStorage 'wm.effects'), 시스템 "동작 줄이기"면 안 함.
 - 그룹: company(회사) / family(가족) / friends(친구) / etc(기타). 사용자의 groupId로 저장하고, 초대 링크로 가입하면 링크에 정해 둔 그룹이 됩니다.
 - 초대 링크는 ?invite=코드로 열면 가입 화면에 코드가 채워집니다(checkInviteUrlParam).
 - 화면에 글자를 넣을 때: HTML 안에는 escapeHtml, onclick="함수(...)" 인자에는 jsArg(값)을 씁니다('${escapeHtml(x)}' 형태 금지 — 따옴표가 풀려 코드가 실행됨).
@@ -80,6 +89,7 @@
   방 삭제는 만든 사람·관리자, users/{아이디}는 관리자만 쓰고 본인은 password(이제는 지우기용)·fcmToken·pushToken만, 초대 코드는 관리자만 만들고
   invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
   관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
+  공감(2026-12-04 추가): messages/{방}/{메시지}/reactions/{아이디}는 그 방 사람이 자기 아이디로만, 정해진 5가지 값만(있는 메시지에만).
   재설정(2026-12-04 추가): resets는 관리자만 만들고 목록은 관리자만, 코드 하나는 누구나 읽기. 아직 연결 안 된 새 정식 계정이 "그 아이디용·미사용·24시간 안"
   코드를 같은 쓰기 안에서 사용 처리할 때만 users/{id}/authUid·resetCode, 예전 authUsers 삭제, loginVer 올리기(더 큰 v만)가 허용됨.
   잠근 뒤에는 연결 안 된 계정이 로그인할 수 없고(연결도 불가), 되돌리려면 콘솔에서 예전 규칙(전부 true)으로 다시 게시하면 됩니다.
@@ -98,6 +108,7 @@
 - messages/{방ID}/{메시지ID}: senderId(시스템 메시지는 system), senderName, timestamp와 종류별 내용 —
   글은 text, 사진은 type:'image' + imageUrl·content, 파일은 type:'file' + fileName·fileSize·fileData. 답장은 replyTo(id·senderName·text).
   위치는 type:'location' + lat·lng(소수 6자리)·accuracy(m). lastMessage는 "📍 위치를 보냈습니다."
+  스티커는 type:'sticker' + sticker(코드). 공감은 메시지 아래 reactions/{아이디}.
 - invites/{코드}: code, groupId, createdBy, createdAt, isUsed, usedBy.
 - 사진과 파일(5MB 이하)은 별도 저장소(Storage) 없이 base64 글자로 메시지 안에 그대로 들어갑니다(sendImageMessage, sendFileMessage).
   사진(2026-12-04~): 한 번에 10장까지, 긴 변 1600px JPEG(0.82)로 자동 축소(shrinkImage, GIF·500KB 이하 작은 사진은 그대로), imageUrl에만 저장
@@ -138,6 +149,7 @@
   공식 에뮬레이터를 받을 수 없었음). new_page(..., rules=True, accounts=...)로 열면 가짜 DB가 규칙대로 읽기·쓰기를 거절합니다(오류 code PERMISSION_DENIED).
   seed()는 실제처럼 모두 정식 계정에 연결된(예전 password 값도 남은) 가짜 데이터, raw_seed()는 연결 전 데이터입니다.
   new_page는 db에서 authUid가 있는 사람마다 가짜 정식 계정(비밀번호 PW)을 자동으로 만듭니다(accounts_for).
+- 움직이는 이모지 주소(fonts.gstatic.com/s/e/notoemoji)는 시험에서 1x1 그림(TINY_PNG)으로 바꿔 줍니다.
 - 알림 권한·서비스 워커 등록·alert/confirm·소리·위치(navigator.geolocation, window.__geoFail로 실패 재현)는 시험에서 가짜로 처리합니다. 서비스 워커는 tests/sw_test.js가 node로 따로 시험합니다.
 - 시험 데이터는 모두 가짜 이름·가짜 대화로 만듭니다(가짜 메시지 키는 실제 push 키보다 앞서도록 -A로 시작).
 - 고칠 때마다 이 시험을 돌리고, 새로 고친 내용에 맞는 시험을 함께 추가합니다.
@@ -162,3 +174,4 @@
 - 2026-12-02 위치 보내기: 📍 버튼, 확인 후 현재 위치 전송, 작은 지도 + 카카오맵·구글 지도 링크, 권한 거부 안내. 시험 171개.
 - 2026-12-04 비밀번호 재설정 코드(관리자 발급, 24시간·1회), 계정 버전(loginVer), 관리자 회원 목록 정리, 규칙 추가(사용자 재게시 필요). 시험 210개.
 - 2026-12-04 두 번째 탭을 그룹 이름으로(관리자 "전체"·그룹별 목록), 사진 여러 장·자동 축소·중복 저장 제거, 대화방 안 검색. 시험 233개.
+- 2026-12-04 이모티콘 효과: 큰 이모지, 움직이는 이모지 스티커(Noto, CC BY 4.0), 공감(❤️👍😂😮😢, 규칙 추가), 축하 꽃가루(설정에서 끄기). 시험 262개.

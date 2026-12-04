@@ -716,3 +716,44 @@ button.settings-row:hover { background: var(--fill); }
 .message-area.searching .msg-row { flex-wrap: wrap; }
 .message-area.searching .msg-row.me::before { text-align: right; }
 .message-area.searching .msg-row .avatar, .message-area.searching .msg-row .avatar-spacer { display: none; }
+
+/* 큰 이모지·스티커 */
+.big-emoji { line-height: 1.15; user-select: text; -webkit-touch-callout: none; }
+.big-emoji.n1 { font-size: 3.25rem; }
+.big-emoji.n2 { font-size: 2.6rem; }
+.big-emoji.n3 { font-size: 2.1rem; }
+.sticker { width: 7.5rem; height: 7.5rem; display: flex; align-items: center; justify-content: center; -webkit-touch-callout: none; }
+.sticker img { width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; user-select: none; }
+.sticker-fallback { font-size: 4.5rem; line-height: 1; }
+
+/* 스티커 창 */
+.sticker-panel { background: var(--surface); border-top: 1px solid var(--border); padding: .375rem .5rem .25rem; flex-shrink: 0; }
+.sticker-tabs { display: flex; gap: .25rem; margin-bottom: .25rem; }
+.sticker-tab { padding: .375rem .75rem; border-radius: 999px; font-size: .8125rem; font-weight: 700; color: var(--text-sub); }
+.sticker-tab.active { background: var(--accent-soft); color: var(--accent-text); }
+.sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr)); gap: .125rem; max-height: 11.5rem; overflow-y: auto; }
+.sticker-pick { font-size: 2rem; line-height: 1; height: 3.25rem; border-radius: 12px; }
+.sticker-pick:hover, .sticker-pick:active { background: var(--fill); }
+.sticker-credit { font-size: .6875rem; color: var(--text-muted); text-align: right; padding: .125rem .25rem 0; }
+#sticker-btn.active { color: var(--accent); background: var(--accent-soft); }
+
+/* 공감 */
+.reactions { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
+.msg-row.me .reactions { justify-content: flex-end; }
+.react-chip { display: inline-flex; align-items: center; gap: .25rem; height: 1.75rem; padding: 0 .5rem; border-radius: 999px; font-size: .875rem; background: var(--surface); border: 1px solid var(--border); }
+.react-chip b { font-size: .75rem; color: var(--text-sub); }
+.react-chip.mine { background: var(--accent-soft); border-color: var(--accent); }
+.react-chip.mine b { color: var(--accent-text); }
+.react-row { display: flex; justify-content: space-around; padding: .25rem 0 .5rem; border-bottom: 1px solid var(--border); margin-bottom: .375rem; }
+.react-btn { width: 3rem; height: 3rem; border-radius: 50%; font-size: 1.625rem; transition: transform .1s; }
+.react-btn:active { transform: scale(1.2); }
+.react-btn.mine { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent) inset; }
+
+/* 축하 꽃가루 */
+#confetti-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 80; }
+.confetti { position: absolute; top: -12px; width: 8px; height: 12px; border-radius: 2px; opacity: .95; animation-name: confetti-fall; animation-timing-function: cubic-bezier(.25,.6,.4,1); animation-fill-mode: forwards; }
+@keyframes confetti-fall {
+    0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+    100% { transform: translate(var(--drift), 105vh) rotate(var(--spin)); opacity: .7; }
+}
+@media (prefers-reduced-motion: reduce) { #confetti-layer { display: none; } }

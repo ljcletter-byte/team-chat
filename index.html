@@ -122,6 +122,13 @@
                                     <button class="seg-btn" data-theme="dark" onclick="setTheme('dark')">어둡게</button>
                                 </div>
                             </div>
+                            <div class="settings-row">
+                                <span class="row-label"><i class="fa-solid fa-wand-magic-sparkles"></i>축하 효과</span>
+                                <div class="segmented" id="effects-control">
+                                    <button class="seg-btn" data-effects="on" onclick="setEffects(true)">켜기</button>
+                                    <button class="seg-btn" data-effects="off" onclick="setEffects(false)">끄기</button>
+                                </div>
+                            </div>
                         </div>
 
                         <div class="section-label" style="padding-left:.25rem">계정</div>
@@ -197,10 +204,13 @@
 
                     <div class="message-area" id="msg-box"></div>
 
+                    <div id="sticker-panel" class="sticker-panel hidden"></div>
+
                     <div class="chat-input-area">
                         <label for="chat-image-input" class="icon-btn attach-btn" aria-label="사진 보내기" title="사진 보내기"><i class="fa-regular fa-image"></i></label>
                         <input type="file" id="chat-image-input" accept="image/*" multiple style="display:none;" onchange="sendImageMessage(this)">
                         <button class="icon-btn" id="send-location-btn" onclick="sendLocationMessage()" aria-label="위치 보내기" title="위치 보내기"><i class="fa-solid fa-location-dot"></i></button>
+                        <button class="icon-btn" id="sticker-btn" onclick="toggleStickerPanel()" aria-label="스티커" title="스티커"><i class="fa-regular fa-face-smile"></i></button>
                         <input type="text" id="chat-input-text" placeholder="메시지 입력" enterkeyhint="send" autocomplete="off" onkeypress="if(event.key === 'Enter') sendTextMessage()">
                         <button class="chat-input-btn" onclick="sendTextMessage()" aria-label="보내기" title="보내기"><i class="fa-solid fa-arrow-up"></i></button>
                     </div>

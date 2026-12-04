@@ -139,6 +139,7 @@ function backToRoomList() {
     currentRoomId = null;
     closeChatMenu();
     closeMessageSearch();
+    closeStickerPanel();
 
     document.getElementById('main-layout')?.classList.remove('in-room');
 
@@ -322,6 +323,9 @@ function syncDisplayControls() {
     } catch (e) {}
     document.querySelectorAll('#font-size-control .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.font === font));
     document.querySelectorAll('#theme-control .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.theme === theme));
+    let effects = 'on';
+    try { effects = localStorage.getItem('wm.effects') === 'off' ? 'off' : 'on'; } catch (e) {}
+    document.querySelectorAll('#effects-control .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.effects === effects));
 }
 
 function setFontSize(size) {
@@ -1015,6 +1019,7 @@ async function enterChatRoom(roomId, roomTitle) {
     document.getElementById('main-layout')?.classList.add('in-room');
     closeChatMenu();
     closeMessageSearch();
+    closeStickerPanel();
 
     const inputEl = document.getElementById('chat-input-text');
     if (inputEl && !inputEl.dataset.typingBound) {
@@ -1122,6 +1127,12 @@ function listenMessages(roomId) {
             // 🔔 ==========================================
             // [핵심 추가] 방에 진입한 이후 도착한 상대방의 새 메시지일 때 소리 + 팝업 알림 실행
             // ==========================================
+            // 🎉 축하 말이 담긴 새 메시지가 오면(내가 보낸 것 포함) 꽃가루 효과
+            if (!isSystem && !msg.isDeleted && msg.timestamp >= roomListenTime && !celebratedMsgIds.has(msgId)) {
+                celebratedMsgIds.add(msgId);
+                if (isCelebrationText(msg.text)) setTimeout(launchConfetti, 50);
+            }
+
             if (!isMe && !isSystem && msg.timestamp >= roomListenTime && !notifiedMsgIds.has(msgId)) {
                 notifiedMsgIds.add(msgId);
 
@@ -1130,7 +1141,7 @@ function listenMessages(roomId) {
 
                 // 📱 2) 팝업 알림 (PC & 안드로이드 완벽 대응)
         if ('Notification' in window && Notification.permission === 'granted') {
-            const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : (msg.type === 'location' ? '📍 위치를 보냈습니다.' : '새 메시지가 도착했습니다.')));
+            const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : (msg.type === 'location' ? '📍 위치를 보냈습니다.' : (msg.type === 'sticker' ? '😊 스티커를 보냈습니다.' : '새 메시지가 도착했습니다.'))));
             const title = `${msg.senderName || '새 메시지'}님의 메시지`;
             const options = {
                 body: notifyBody,
@@ -1234,6 +1245,10 @@ function listenMessages(roomId) {
                     : `<div class="bubble deleted"><i class="fa-regular fa-image"></i> 사진을 표시할 수 없습니다.</div>`;
             } else if (msg.type === 'location') {
                 contentHtml = renderLocationBubble(msg);
+            } else if (msg.type === 'sticker') {
+                contentHtml = renderSticker(msg.sticker);
+            } else if (!replyQuoteHtml && emojiOnlyCount(msg.text) > 0) {
+                contentHtml = renderBigEmoji(msg.text);
             } else if (msg.type === 'file') {
                 const fileHref = safeUrl(msg.fileData, false);
                 const fileLinkHtml = fileHref
@@ -1250,9 +1265,10 @@ function listenMessages(roomId) {
 
             renderedMessages[msgId] = {
                 senderName: msg.senderName || '알 수 없음',
-                text: msg.isDeleted ? '' : (msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
+                myReaction: (msg.reactions && currentUser && REACTION_EMOJI[msg.reactions[currentUser.id]]) ? msg.reactions[currentUser.id] : null,
+                text: msg.isDeleted ? '' : (msg.type === 'sticker' ? stickerChar(msg.sticker) : msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
                 searchText: msg.isDeleted ? '' : String(msg.text || msg.fileName || ''),
-                replyText: msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
+                replyText: msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
                 isMe,
                 isDeleted: !!msg.isDeleted
             };
@@ -1279,6 +1295,7 @@ function listenMessages(roomId) {
                         </div>
                         ${msg.isDeleted ? '' : `<button class="msg-more" onclick="openMessageActions(${jsArg(msgId)})" aria-label="메시지 메뉴"><i class="fa-solid fa-ellipsis"></i></button>`}
                     </div>
+                    ${msg.isDeleted ? '' : renderReactions(msgId, msg.reactions)}
                 </div>
             `;
             msgBox.appendChild(msgDiv);
@@ -1364,6 +1381,172 @@ function applyMessageSearch() {
 }
 
 // ==========================================
+// 😊 큰 이모지 · 움직이는 스티커 · 공감 · 축하 효과
+//  움직이는 이모지: Google Noto Emoji Animation (CC BY 4.0) — fonts.gstatic.com 에서 불러옴
+// ==========================================
+const NOTO_ANIM_BASE = 'https://fonts.gstatic.com/s/e/notoemoji/latest/';
+const STICKER_GROUPS = [
+    { label: '웃음', items: ['1f600', '1f602', '1f923', '1f605', '1f60a', '1f607', '1f60b', '1f92a', '1f60e', '1f929', '1f92d', '1f60c'] },
+    { label: '사랑', items: ['1f970', '1f60d', '1f618', '1f917', '2764_fe0f', '1f496', '1f339', '1f64c'] },
+    { label: '기분', items: ['1f914', '1f644', '1f62e', '1f632', '1f633', '1f62c', '1f924', '1f634', '1f62a', '1f97a', '1f625', '1f622', '1f62d', '1f620', '1f631'] },
+    { label: '응원', items: ['1f44d', '1f44c', '1f44f', '1f64f', '1f4aa', '1f44b', '1f389', '1f973', '1f525', '1f4af', '2728'] }
+];
+const STICKER_CODES = new Set(STICKER_GROUPS.flatMap(g => g.items));
+
+function stickerChar(code) {
+    if (!STICKER_CODES.has(code)) return '';
+    return code.split('_').map(h => String.fromCodePoint(parseInt(h, 16))).join('');
+}
+function codeForEmoji(text) {
+    const cps = Array.from(String(text || '').trim()).map(c => c.codePointAt(0).toString(16));
+    const withVs = cps.join('_');
+    if (STICKER_CODES.has(withVs)) return withVs;
+    const noVs = cps.filter(c => c !== 'fe0f').join('_');
+    if (STICKER_CODES.has(noVs)) return noVs;
+    if (STICKER_CODES.has(noVs + '_fe0f')) return noVs + '_fe0f';
+    return null;
+}
+
+function renderSticker(code) {
+    if (!STICKER_CODES.has(code)) return `<div class="bubble deleted">스티커</div>`;
+    const ch = stickerChar(code);
+    return `<div class="sticker bubble-target"><img src="${NOTO_ANIM_BASE}${code}/512.webp" alt="${escapeHtml(ch)}" loading="lazy"
+        onerror="this.replaceWith(Object.assign(document.createElement('span'), {className: 'sticker-fallback', textContent: this.alt}))"></div>`;
+}
+
+// 이모지만 1~3개인 글이면 그 개수, 아니면 0
+const EMOJI_ONLY_RE = /^(?:(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*\s*){1,3}$/u;
+const EMOJI_UNIT_RE = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*/gu;
+function emojiOnlyCount(text) {
+    const t = String(text || '').trim();
+    if (!t || t.length > 40 || !EMOJI_ONLY_RE.test(t)) return 0;
+    return (t.match(EMOJI_UNIT_RE) || []).length;
+}
+
+function renderBigEmoji(text) {
+    const t = String(text).trim();
+    const n = emojiOnlyCount(t);
+    const code = n === 1 ? codeForEmoji(t) : null;
+    if (code) return renderSticker(code); // 움직이는 이모지가 있으면 움직이게
+    return `<div class="big-emoji n${n} bubble-target">${escapeHtml(t)}</div>`;
+}
+
+// 공감
+const REACTION_EMOJI = { heart: '❤️', like: '👍', laugh: '😂', wow: '😮', sad: '😢' };
+const REACTION_LABEL = { heart: '좋아요', like: '최고예요', laugh: '웃겨요', wow: '놀라워요', sad: '슬퍼요' };
+
+function renderReactions(msgId, reactions) {
+    if (!reactions || typeof reactions !== 'object') return '';
+    const counts = {};
+    let mine = null;
+    Object.keys(reactions).forEach(uid => {
+        const k = reactions[uid];
+        if (!REACTION_EMOJI[k]) return;
+        counts[k] = (counts[k] || 0) + 1;
+        if (currentUser && uid === currentUser.id) mine = k;
+    });
+    const keys = Object.keys(REACTION_EMOJI).filter(k => counts[k]);
+    if (!keys.length) return '';
+    return `<div class="reactions">${keys.map(k =>
+        `<button class="react-chip ${mine === k ? 'mine' : ''}" onclick="toggleReaction(${jsArg(msgId)}, ${jsArg(k)})" aria-label="${REACTION_LABEL[k]} ${counts[k]}">${REACTION_EMOJI[k]} <b>${counts[k]}</b></button>`).join('')}</div>`;
+}
+
+async function toggleReaction(msgId, kind) {
+    if (!currentRoomId || !currentUser || !REACTION_EMOJI[kind] || !msgId) return;
+    const info = renderedMessages[msgId];
+    const ref = database.ref(`messages/${currentRoomId}/${msgId}/reactions/${currentUser.id}`);
+    try {
+        if (info && info.myReaction === kind) await ref.remove();
+        else await ref.set(kind);
+    } catch (e) {
+        console.error('공감 저장 실패:', e);
+    }
+}
+
+// 축하 효과
+const CELEBRATION_RE = /(생일\s*축하|축하(해|합니다|드려|드립니다|해요)|congrat|happy\s*birthday|🎉|🎂|🥳)/i;
+const celebratedMsgIds = new Set();
+function isCelebrationText(text) {
+    return typeof text === 'string' && CELEBRATION_RE.test(text);
+}
+function effectsEnabled() {
+    try { if (localStorage.getItem('wm.effects') === 'off') return false; } catch (e) {}
+    return !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function launchConfetti() {
+    if (!effectsEnabled()) return;
+    const host = document.getElementById('main-chat-content') || document.body;
+    let layer = document.getElementById('confetti-layer');
+    if (layer) layer.remove();
+    layer = document.createElement('div');
+    layer.id = 'confetti-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    const colors = ['#2E7D57', '#F2C14E', '#E0533F', '#5B6CC4', '#B5577E', '#4CAF80'];
+    for (let i = 0; i < 70; i++) {
+        const piece = document.createElement('i');
+        piece.className = 'confetti';
+        piece.style.left = (Math.random() * 100) + '%';
+        piece.style.background = colors[i % colors.length];
+        piece.style.animationDelay = (Math.random() * 0.6) + 's';
+        piece.style.animationDuration = (1.8 + Math.random() * 1.4) + 's';
+        piece.style.setProperty('--drift', ((Math.random() - 0.5) * 120) + 'px');
+        piece.style.setProperty('--spin', (Math.random() * 720 - 360) + 'deg');
+        layer.appendChild(piece);
+    }
+    host.appendChild(layer);
+    setTimeout(() => layer.remove(), 3600);
+}
+
+function setEffects(on) {
+    try { localStorage.setItem('wm.effects', on ? 'on' : 'off'); } catch (e) {}
+    syncDisplayControls();
+}
+
+// 스티커 창
+function toggleStickerPanel() {
+    const panel = document.getElementById('sticker-panel');
+    if (!panel) return;
+    if (!panel.dataset.built) buildStickerPanel(panel);
+    panel.classList.toggle('hidden');
+    document.getElementById('sticker-btn')?.classList.toggle('active', !panel.classList.contains('hidden'));
+}
+function closeStickerPanel() {
+    document.getElementById('sticker-panel')?.classList.add('hidden');
+    document.getElementById('sticker-btn')?.classList.remove('active');
+}
+function buildStickerPanel(panel) {
+    const tabs = STICKER_GROUPS.map((g, i) => `<button class="sticker-tab ${i === 0 ? 'active' : ''}" data-tab="${i}">${escapeHtml(g.label)}</button>`).join('');
+    const grids = STICKER_GROUPS.map((g, i) => `<div class="sticker-grid ${i === 0 ? '' : 'hidden'}" data-grid="${i}">${g.items.map(code =>
+        `<button class="sticker-pick" data-code="${code}" aria-label="${escapeHtml(stickerChar(code))} 스티커 보내기">${escapeHtml(stickerChar(code))}</button>`).join('')}</div>`).join('');
+    panel.innerHTML = `<div class="sticker-tabs">${tabs}</div>${grids}<div class="sticker-credit">움직이는 이모지: Google Noto Emoji (CC BY 4.0)</div>`;
+    panel.querySelectorAll('.sticker-tab').forEach(t => t.addEventListener('click', () => {
+        panel.querySelectorAll('.sticker-tab').forEach(x => x.classList.toggle('active', x === t));
+        panel.querySelectorAll('.sticker-grid').forEach(g => g.classList.toggle('hidden', g.dataset.grid !== t.dataset.tab));
+    }));
+    panel.querySelectorAll('.sticker-pick').forEach(b => b.addEventListener('click', () => sendSticker(b.dataset.code)));
+    panel.dataset.built = '1';
+}
+
+async function sendSticker(code) {
+    if (!currentRoomId || !currentUser || !STICKER_CODES.has(code)) return;
+    const roomId = currentRoomId;
+    const now = Date.now();
+    try {
+        await database.ref(`messages/${roomId}`).push({
+            senderId: currentUser.id,
+            senderName: currentUser.name,
+            type: 'sticker',
+            sticker: code,
+            timestamp: now
+        });
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: `${stickerChar(code)} 스티커`, lastTimestamp: now });
+    } catch (e) {
+        console.error('스티커 보내기 실패:', e);
+        alert('스티커를 보내지 못했습니다.');
+    }
+}
+
+// ==========================================
 // 💬 메시지 길게 누르기(또는 ⋯) 메뉴: 답장·복사·삭제
 // ==========================================
 let renderedMessages = {};
@@ -1383,9 +1566,12 @@ function openMessageActions(msgId) {
         document.body.appendChild(sheet);
     }
     const preview = info.replyText.length > 60 ? info.replyText.slice(0, 60) + '…' : info.replyText;
+    const reactRow = Object.keys(REACTION_EMOJI).map(k =>
+        `<button class="react-btn ${info.myReaction === k ? 'mine' : ''}" data-react="${k}" aria-label="${REACTION_LABEL[k]}">${REACTION_EMOJI[k]}</button>`).join('');
     sheet.innerHTML = `
         <div class="sheet" role="menu">
             <div class="sheet-preview"><b></b><span></span></div>
+            <div class="react-row">${reactRow}</div>
             <button class="sheet-btn" data-act="reply"><i class="fa-solid fa-reply"></i>답장</button>
             ${info.text ? '<button class="sheet-btn" data-act="copy"><i class="fa-regular fa-copy"></i>복사</button>' : ''}
             ${info.isMe ? '<button class="sheet-btn danger" data-act="delete"><i class="fa-regular fa-trash-can"></i>삭제</button>' : ''}
@@ -1394,6 +1580,11 @@ function openMessageActions(msgId) {
     sheet.querySelector('.sheet-preview b').innerText = info.senderName;
     sheet.querySelector('.sheet-preview span').innerText = preview;
     sheet.querySelectorAll('.sheet-btn').forEach(btn => btn.addEventListener('click', () => handleMessageAction(btn.dataset.act)));
+    sheet.querySelectorAll('.react-btn').forEach(btn => btn.addEventListener('click', () => {
+        const id = actionTargetMsgId;
+        closeMessageActions();
+        toggleReaction(id, btn.dataset.react);
+    }));
     sheet.style.display = 'flex';
 }
 

@@ -304,6 +304,21 @@
         </div>
     </div>
 
+    <!-- 투표 만들기 -->
+    <div id="poll-modal" class="modal-overlay" style="display:none;">
+        <div class="modal-card">
+            <h3 class="modal-title"><i class="fa-solid fa-square-poll-horizontal" style="color:var(--accent)"></i> 투표 만들기</h3>
+            <input type="text" id="poll-question" class="field" maxlength="100" placeholder="질문 (예: 저녁 메뉴 뭐 먹을까요?)">
+            <div class="pick-label">선택지</div>
+            <div id="poll-options" class="poll-options-edit"></div>
+            <button id="poll-add-btn" class="btn btn-soft btn-sm" onclick="addPollOption()" style="margin-top:.5rem"><i class="fa-solid fa-plus"></i> 선택지 추가</button>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" onclick="closePollCreator()">취소</button>
+                <button class="btn btn-primary" onclick="createPoll()">투표 올리기</button>
+            </div>
+        </div>
+    </div>
+
     <!-- 공지 쓰기 -->
     <div id="notice-modal" class="modal-overlay" style="display:none;">
         <div class="modal-card">

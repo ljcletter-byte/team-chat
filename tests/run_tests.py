@@ -1236,6 +1236,59 @@ def main():
         check("잠근 뒤: 공지 올리기 됨", page.is_visible("#room-notice") and not page.evaluate("window.__fakeStats.denied"))
         ctx.close()
 
+        print("[18] 투표")
+        db = seed()
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        page.click("#chat-header-actions button[aria-label='메뉴']"); page.click("#chat-menu .menu-item:has-text('투표 만들기')")
+        check("⋯ 메뉴 → 투표 만들기 창(선택지 2칸)", page.is_visible("#poll-modal") and page.locator("#poll-options input").count() == 2)
+        page.fill("#poll-question", "저녁 메뉴 뭐 먹을까요?")
+        page.locator("#poll-options input").nth(0).fill("짜장면"); page.locator("#poll-options input").nth(1).fill("<b>삼겹살</b>")
+        page.click("#poll-add-btn"); page.locator("#poll-options input").nth(2).fill("피자")
+        for _ in range(4): page.click("#poll-add-btn") if page.is_visible("#poll-add-btn") else None
+        check("선택지는 6개까지", page.locator("#poll-options input").count() == 6 and not page.is_visible("#poll-add-btn"))
+        page.click("#poll-modal .btn-primary"); page.wait_for_timeout(400)
+        polls = {k: m for k, m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].items() if m.get("type") == "poll"}
+        pid = list(polls)[0] if polls else ""
+        check("투표 만들기(빈 선택지는 빼고 3개)", len(polls) == 1 and polls[pid]["options"] == ["짜장면", "<b>삼겹살</b>", "피자"]
+              and page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["lastMessage"] == "📊 투표: 저녁 메뉴 뭐 먹을까요?")
+        card = f"#msg-{pid} .poll-card"
+        check("투표 카드 표시(선택지 글자 그대로)", page.locator(f"{card} .poll-opt").count() == 3 and "<b>삼겹살</b>" in page.inner_text(card))
+        page.locator(f"{card} .poll-opt").nth(1).click(); page.wait_for_timeout(300)
+        check("선택지 누르면 투표(내 표시·1명 참여·이름)", page.evaluate("__fakeDump()")["messages"]["-Room0001"][pid].get("votes", {}).get("tester1") == 1
+              and page.locator(f"{card} .poll-opt.mine").count() == 1 and "1명 참여" in page.inner_text(card) and "가짜엄마" in page.inner_text(card))
+        page.evaluate(f"database.ref('messages/-Room0001/{pid}/votes/tester2').set(1); database.ref('messages/-Room0001/{pid}/votes/tester3').set(2)")
+        page.wait_for_timeout(300)
+        check("다른 사람 표도 바로 반영(3명 참여)", "3명 참여" in page.inner_text(card) and "2" in page.locator(f"{card} .poll-opt").nth(1).locator(".poll-count").inner_text())
+        page.locator(f"{card} .poll-opt").nth(0).click(); page.wait_for_timeout(300)
+        check("다른 선택지를 누르면 표가 옮겨짐", page.evaluate("__fakeDump()")["messages"]["-Room0001"][pid]["votes"]["tester1"] == 0)
+        page.locator(f"{card} .poll-opt").nth(0).click(); page.wait_for_timeout(300)
+        check("같은 선택지를 다시 누르면 취소", "tester1" not in page.evaluate("__fakeDump()")["messages"]["-Room0001"][pid]["votes"])
+        page.evaluate("window.confirm = () => true"); page.click(f"{card} .poll-close"); page.wait_for_timeout(300)
+        check("만든 사람이 마감하면 더 못 누름", page.evaluate("__fakeDump()")["messages"]["-Room0001"][pid].get("closed") is True
+              and page.locator(f"{card} .poll-opt[disabled]").count() == 3 and "마감" in page.inner_text(card))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        db, acc = linked_seed()
+        db["messages"]["-Room0001"]["-A0080"] = {"senderId": "tester2", "senderName": "가짜아빠", "type": "poll", "question": "가짜 투표", "options": ["가", "나"], "closed": False, "timestamp": NOW - 100}
+        db["messages"]["-Room0001"]["-A0081"] = {"senderId": "tester2", "senderName": "가짜아빠", "type": "poll", "question": "마감된 투표", "options": ["가", "나"], "closed": True, "timestamp": NOW - 50}
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester1"); enter_room(page)
+        page.locator("#msg--A0080 .poll-opt").nth(1).click(); page.wait_for_timeout(300)
+        check("잠근 뒤: 남이 만든 투표에 투표 됨", page.evaluate("__fakeDump()")["messages"]["-Room0001"]["-A0080"].get("votes", {}).get("tester1") == 1
+              and not page.evaluate("window.__fakeStats.denied"))
+        page.evaluate("openPollCreator()"); page.fill("#poll-question", "잠근 뒤 투표")
+        page.locator("#poll-options input").nth(0).fill("예"); page.locator("#poll-options input").nth(1).fill("아니오")
+        page.click("#poll-modal .btn-primary"); page.wait_for_timeout(300)
+        check("잠근 뒤: 투표 만들기 됨", any(m.get("question") == "잠근 뒤 투표" for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values()))
+        check("잠근 뒤: 남 이름으로 투표 못 함", attempt(page, "await database.ref('messages/-Room0001/-A0080/votes/tester3').set(0)") == "PERMISSION_DENIED")
+        check("잠근 뒤: 마감된 투표엔 투표 못 함", attempt(page, "await database.ref('messages/-Room0001/-A0081/votes/tester1').set(0)") == "PERMISSION_DENIED")
+        check("잠근 뒤: 이상한 값으로 투표 못 함", attempt(page, "await database.ref('messages/-Room0001/-A0080/votes/tester1').set('<b>')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 투표가 아닌 메시지엔 투표 못 함", attempt(page, "await database.ref('messages/-Room0001/-A0002/votes/tester1').set(0)") == "PERMISSION_DENIED")
+        check("잠근 뒤: 남이 만든 투표를 마감 못 함", attempt(page, "await database.ref('messages/-Room0001/-A0080').update({closed: true})") == "PERMISSION_DENIED")
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

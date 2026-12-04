@@ -798,3 +798,22 @@ button.msg-unread:hover { text-decoration: underline; }
 .notice-by { font-size: .75rem; color: var(--text-muted); }
 .notice-close { width: 2rem; height: 2rem; font-size: .9375rem; }
 .notice-textarea { height: 6.5rem; padding: .75rem 1rem; resize: none; line-height: 1.5; }
+
+/* 투표 */
+.poll-card { width: 16.5rem; max-width: 100%; }
+.msg-row.me .poll-card { background: var(--bubble-other) !important; color: var(--bubble-other-text) !important; border: 1px solid var(--accent); }
+.poll-head { font-size: .8125rem; font-weight: 700; color: var(--accent-text); margin-bottom: .25rem; }
+.poll-q { font-weight: 700; font-size: 1rem; margin-bottom: .5rem; word-break: break-word; }
+.poll-opts { display: flex; flex-direction: column; gap: .375rem; }
+.poll-opt { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; padding: .5rem .75rem; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); text-align: left; overflow: hidden; min-height: 2.75rem; }
+.poll-opt:disabled { cursor: default; }
+.poll-opt.mine { border-color: var(--accent); }
+.poll-bar { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-soft); z-index: 0; transition: width .3s; }
+.poll-label, .poll-count, .poll-names { position: relative; z-index: 1; }
+.poll-label { flex: 1; font-size: .9375rem; font-weight: 600; word-break: break-word; }
+.poll-opt.mine .poll-label { color: var(--accent-text); }
+.poll-count { font-size: .875rem; font-weight: 700; color: var(--text-sub); }
+.poll-names { flex-basis: 100%; font-size: .75rem; color: var(--text-muted); }
+.poll-foot { font-size: .75rem; color: var(--text-muted); margin-top: .5rem; }
+.poll-close { font-size: .75rem; font-weight: 700; color: var(--danger); text-decoration: underline; padding: 0; }
+.poll-options-edit { display: flex; flex-direction: column; }

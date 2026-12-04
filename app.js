@@ -1258,6 +1258,7 @@ async function enterChatRoom(roomId, roomTitle) {
                 <div id="chat-menu" class="menu hidden" role="menu">
                     <button class="menu-item" onclick="closeChatMenu(); toggleInviteMemberModal()"><i class="fa-solid fa-user-plus"></i>대화상대 초대</button>
                     <button class="menu-item" onclick="closeChatMenu(); openNoticeEditor()"><i class="fa-solid fa-bullhorn"></i>공지 쓰기</button>
+                    <button class="menu-item" onclick="closeChatMenu(); openPollCreator()"><i class="fa-solid fa-square-poll-horizontal"></i>투표 만들기</button>
                     <button class="menu-item" onclick="closeChatMenu(); openMessageSearch()"><i class="fa-solid fa-magnifying-glass"></i>대화 검색</button>
                     <button class="menu-item" onclick="closeChatMenu(); toggleScheduleModal()"><i class="fa-regular fa-calendar"></i>함께 보는 일정</button>
                     <div class="menu-sep"></div>
@@ -1337,7 +1338,7 @@ function listenMessages(roomId) {
 
                 // 📱 2) 팝업 알림 (PC & 안드로이드 완벽 대응)
         if ('Notification' in window && Notification.permission === 'granted') {
-            const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : (msg.type === 'location' ? '📍 위치를 보냈습니다.' : (msg.type === 'sticker' ? '😊 스티커를 보냈습니다.' : '새 메시지가 도착했습니다.'))));
+            const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : (msg.type === 'location' ? '📍 위치를 보냈습니다.' : (msg.type === 'sticker' ? '😊 스티커를 보냈습니다.' : (msg.type === 'poll' ? `📊 투표: ${pollQuestion(msg)}` : '새 메시지가 도착했습니다.')))));
             const title = `${msg.senderName || '새 메시지'}님의 메시지`;
             const options = {
                 body: notifyBody,
@@ -1443,6 +1444,8 @@ function listenMessages(roomId) {
                 contentHtml = renderLocationBubble(msg);
             } else if (msg.type === 'sticker') {
                 contentHtml = renderSticker(msg.sticker);
+            } else if (msg.type === 'poll') {
+                contentHtml = renderPoll(msgId, msg, isMe);
             } else if (!replyQuoteHtml && emojiOnlyCount(msg.text) > 0) {
                 contentHtml = renderBigEmoji(msg.text);
             } else if (msg.type === 'file') {
@@ -1463,9 +1466,9 @@ function listenMessages(roomId) {
                 senderName: msg.senderName || '알 수 없음',
                 myReaction: (msg.reactions && currentUser && REACTION_EMOJI[msg.reactions[currentUser.id]]) ? msg.reactions[currentUser.id] : null,
                 text: msg.isDeleted ? '' : (msg.type === 'sticker' ? stickerChar(msg.sticker) : msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
-                searchText: msg.isDeleted ? '' : String(msg.text || msg.fileName || ''),
+                searchText: msg.isDeleted ? '' : (msg.type === 'poll' ? pollQuestion(msg) : String(msg.text || msg.fileName || '')),
                 noticeText: (!msg.isDeleted && !msg.type && typeof msg.text === 'string') ? msg.text : '',
-                replyText: msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
+                replyText: msg.type === 'poll' ? `📊 ${pollQuestion(msg)}` : msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
                 isMe,
                 isDeleted: !!msg.isDeleted
             };
@@ -1835,6 +1838,132 @@ function openReadReceipts(msgId) {
             <button class="sheet-btn cancel" onclick="document.getElementById('read-receipts-sheet').style.display='none'">닫기</button>
         </div>`;
     sheet.style.display = 'flex';
+}
+
+// ==========================================
+// 📊 투표 (메시지 type:'poll' + question, options[2~6], votes/{아이디}=선택 번호, closed)
+// ==========================================
+const POLL_MAX_OPTIONS = 6;
+const POLL_Q_MAX = 100;
+const POLL_OPT_MAX = 40;
+
+function pollQuestion(msg) {
+    return typeof msg.question === 'string' ? msg.question.slice(0, POLL_Q_MAX) : '';
+}
+function pollOptions(msg) {
+    const raw = Array.isArray(msg.options) ? msg.options : (msg.options && typeof msg.options === 'object' ? Object.values(msg.options) : []);
+    return raw.slice(0, POLL_MAX_OPTIONS).map(o => (typeof o === 'string' ? o : '').slice(0, POLL_OPT_MAX));
+}
+
+function renderPoll(msgId, msg, isMe) {
+    const q = pollQuestion(msg);
+    const opts = pollOptions(msg);
+    if (!q || opts.length < 2) return `<div class="bubble deleted">투표를 표시할 수 없습니다.</div>`;
+    const votes = (msg.votes && typeof msg.votes === 'object') ? msg.votes : {};
+    const counts = opts.map(() => []);
+    let myVote = null;
+    Object.keys(votes).forEach((uid) => {
+        const i = votes[uid];
+        if (!Number.isInteger(i) || i < 0 || i >= opts.length) return;
+        const name = (usersCache[uid] && usersCache[uid].name) || (typeof currentRoomMembers[uid] === 'string' ? currentRoomMembers[uid] : uid);
+        counts[i].push(name);
+        if (currentUser && uid === currentUser.id) myVote = i;
+    });
+    const total = counts.reduce((a, c) => a + c.length, 0);
+    const closed = msg.closed === true;
+    const optHtml = opts.map((o, i) => {
+        const n = counts[i].length;
+        const pct = total ? Math.round(n * 100 / total) : 0;
+        return `<button class="poll-opt ${myVote === i ? 'mine' : ''}" ${closed ? 'disabled' : ''} onclick="votePoll(${jsArg(msgId)}, ${i})">
+            <span class="poll-bar" style="width:${pct}%"></span>
+            <span class="poll-label">${myVote === i ? '<i class="fa-solid fa-circle-check"></i> ' : ''}${escapeHtml(o)}</span>
+            <span class="poll-count">${n}</span>
+            ${n ? `<span class="poll-names">${escapeHtml(counts[i].join(', '))}</span>` : ''}
+        </button>`;
+    }).join('');
+    return `<div class="bubble bubble-target poll-card">
+        <div class="poll-head"><i class="fa-solid fa-square-poll-horizontal"></i> 투표${closed ? ' <span class="tag">마감</span>' : ''}</div>
+        <div class="poll-q">${escapeHtml(q)}</div>
+        <div class="poll-opts">${optHtml}</div>
+        <div class="poll-foot">${total}명 참여${closed ? ' · 마감됨' : (isMe ? ` · <button class="poll-close" onclick="closePoll(${jsArg(msgId)})">투표 마감</button>` : ' · 누르면 투표, 다시 누르면 취소')}</div>
+    </div>`;
+}
+
+async function votePoll(msgId, idx) {
+    if (!currentRoomId || !currentUser || !msgId) return;
+    const ref = database.ref(`messages/${currentRoomId}/${msgId}/votes/${currentUser.id}`);
+    try {
+        const cur = (await ref.once('value')).val();
+        if (cur === idx) await ref.remove(); else await ref.set(idx);
+    } catch (e) {
+        console.error('투표 실패:', e);
+        alert('투표하지 못했습니다.');
+    }
+}
+
+async function closePoll(msgId) {
+    if (!currentRoomId || !confirm('투표를 마감할까요? 마감하면 더 이상 바꿀 수 없어요.')) return;
+    try {
+        await database.ref(`messages/${currentRoomId}/${msgId}`).update({ closed: true });
+    } catch (e) {
+        console.error('투표 마감 실패:', e);
+    }
+}
+
+function openPollCreator() {
+    if (!currentRoomId) return;
+    const modal = document.getElementById('poll-modal');
+    if (!modal) return;
+    document.getElementById('poll-question').value = '';
+    const list = document.getElementById('poll-options');
+    list.innerHTML = '';
+    addPollOption(); addPollOption();
+    modal.style.display = 'flex';
+}
+
+function closePollCreator() {
+    const modal = document.getElementById('poll-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function addPollOption() {
+    const list = document.getElementById('poll-options');
+    if (!list) return;
+    const n = list.querySelectorAll('input').length;
+    if (n >= POLL_MAX_OPTIONS) return alert(`선택지는 ${POLL_MAX_OPTIONS}개까지 넣을 수 있어요.`);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'field poll-option-input';
+    input.maxLength = POLL_OPT_MAX;
+    input.placeholder = `선택지 ${n + 1}`;
+    list.appendChild(input);
+    document.getElementById('poll-add-btn').style.display = n + 1 >= POLL_MAX_OPTIONS ? 'none' : 'inline-flex';
+}
+
+async function createPoll() {
+    if (!currentRoomId || !currentUser) return;
+    const question = (document.getElementById('poll-question').value || '').trim().slice(0, POLL_Q_MAX);
+    const options = Array.from(document.querySelectorAll('#poll-options input')).map(i => i.value.trim().slice(0, POLL_OPT_MAX)).filter(Boolean);
+    if (!question) return alert('무엇을 물어볼지 적어 주세요.');
+    if (options.length < 2) return alert('선택지를 2개 이상 적어 주세요.');
+    const roomId = currentRoomId;
+    const now = Date.now();
+    try {
+        await database.ref(`messages/${roomId}`).push({
+            senderId: currentUser.id,
+            senderName: currentUser.name,
+            type: 'poll',
+            question,
+            options,
+            closed: false,
+            timestamp: now
+        });
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: `📊 투표: ${question}`, lastTimestamp: now });
+        closePollCreator();
+    } catch (e) {
+        console.error('투표 만들기 실패:', e);
+        alert('투표를 만들지 못했습니다.');
+    }
 }
 
 // ==========================================

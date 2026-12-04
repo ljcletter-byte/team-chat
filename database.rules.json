@@ -18,6 +18,12 @@
         },
         "resetCode": {
           ".write": "auth != null && !root.child('authUsers').child(auth.uid).exists() && newData.isString() && newData.parent().child('authUid').val() === auth.uid && root.child('resets').child(newData.val()).child('userId').val() === $userId && root.child('resets').child(newData.val()).child('used').val() === false && root.child('resets').child(newData.val()).child('createdAt').val() > now - 86400000 && newData.parent().parent().parent().child('resets').child(newData.val()).child('usedBy').val() === auth.uid"
+        },
+        "photo": {
+          ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length < 150000))"
+        },
+        "status": {
+          ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.isString() && newData.val().length <= 60))"
         }
       }
     },

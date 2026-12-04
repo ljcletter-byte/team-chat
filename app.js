@@ -297,6 +297,185 @@ function updatePeopleTabLabel() {
     if (btn) btn.innerHTML = `<i class="fa-solid fa-user-group"></i>${escapeHtml(peopleTabLabel())}`;
 }
 
+// ==========================================
+// 🙂 프로필 사진·상태 메시지
+//  users/{아이디}/photo = 정사각 256px JPEG(data:image/jpeg;base64,...), users/{아이디}/status = 60자 이내
+// ==========================================
+const PROFILE_PHOTO_SIZE = 256;
+const STATUS_MAX = 60;
+let usersCache = {};
+let usersListenerCb = null;
+
+function startUsersListener() {
+    if (usersListenerCb) return;
+    usersListenerCb = database.ref('users').on('value', (snap) => {
+        usersCache = snap.val() || {};
+        if (currentUser && usersCache[currentUser.id]) {
+            currentUser.photo = usersCache[currentUser.id].photo || null;
+            currentUser.status = usersCache[currentUser.id].status || '';
+        }
+        updateAvatarsInDom();
+        updateSettingsPanel();
+    });
+}
+
+function stopUsersListener() {
+    if (usersListenerCb) database.ref('users').off('value', usersListenerCb);
+    usersListenerCb = null;
+    usersCache = {};
+}
+
+function getUserPhoto(uid) {
+    const u = usersCache[uid];
+    const src = u && typeof u.photo === 'string' ? u.photo : '';
+    return src.startsWith('data:image/jpeg;base64,') ? src : '';
+}
+
+function getUserStatus(uid) {
+    const u = usersCache[uid];
+    return u && typeof u.status === 'string' ? u.status.slice(0, STATUS_MAX) : '';
+}
+
+function avatarInner(uid, name) {
+    const photo = getUserPhoto(uid);
+    return photo ? `<img src="${escapeHtml(photo)}" alt="">` : escapeHtml(String(name || '?').charAt(0));
+}
+
+// 사진이 있으면 사진, 없으면 이름 첫 글자 동그라미. data-uid로 나중에 사진이 바뀌면 바로 바꿔 줌
+function avatarHtml(uid, name, extraClass, clickable, idAttr) {
+    const color = getUserAvatarColor(uid || name || '?');
+    const click = clickable && uid ? ` onclick="openProfileView(${jsArg(uid)})" role="button" aria-label="${escapeHtml(String(name || ''))} 프로필"` : '';
+    const idPart = idAttr ? ` id="${escapeHtml(idAttr)}"` : '';
+    return `<div${idPart} class="avatar ${extraClass || ''}" data-uid="${escapeHtml(uid || '')}" data-name="${escapeHtml(String(name || '?'))}" style="background:${color}"${click}>${avatarInner(uid, name)}</div>`;
+}
+
+function updateAvatarsInDom() {
+    document.querySelectorAll('.avatar[data-uid]').forEach((el) => {
+        const uid = el.dataset.uid;
+        if (!uid) return;
+        el.innerHTML = avatarInner(uid, el.dataset.name);
+    });
+    document.querySelectorAll('.person-status[data-uid]').forEach((el) => {
+        const st = getUserStatus(el.dataset.uid);
+        el.innerText = st || ('@' + el.dataset.uid);
+        el.classList.toggle('has-status', !!st);
+    });
+}
+
+// 정사각형으로 가운데를 잘라 256px JPEG로
+async function makeProfilePhoto(file) {
+    const dataUrl = await readFileAsDataURL(file);
+    const img = await loadImageElement(dataUrl);
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const sx = (img.naturalWidth - side) / 2, sy = (img.naturalHeight - side) / 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = PROFILE_PHOTO_SIZE;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, PROFILE_PHOTO_SIZE, PROFILE_PHOTO_SIZE);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, PROFILE_PHOTO_SIZE, PROFILE_PHOTO_SIZE);
+    return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+let pendingProfilePhoto; // undefined = 그대로, null = 지우기, 문자열 = 새 사진
+
+function openProfileEditor() {
+    if (!currentUser) return;
+    pendingProfilePhoto = undefined;
+    const modal = document.getElementById('profile-modal');
+    if (!modal) return;
+    document.getElementById('profile-status-input').value = getUserStatus(currentUser.id) || currentUser.status || '';
+    renderProfilePreview();
+    modal.style.display = 'flex';
+}
+
+function closeProfileEditor() {
+    const modal = document.getElementById('profile-modal');
+    if (modal) modal.style.display = 'none';
+    const input = document.getElementById('profile-photo-input');
+    if (input) input.value = '';
+}
+
+function renderProfilePreview() {
+    const box = document.getElementById('profile-preview');
+    if (!box || !currentUser) return;
+    const photo = pendingProfilePhoto === undefined ? getUserPhoto(currentUser.id) : (pendingProfilePhoto || '');
+    box.style.background = getUserAvatarColor(currentUser.id);
+    box.innerHTML = photo ? `<img src="${escapeHtml(photo)}" alt="">` : escapeHtml(String(currentUser.name || '?').charAt(0));
+    const removeBtn = document.getElementById('profile-photo-remove');
+    if (removeBtn) removeBtn.style.display = photo ? 'inline-flex' : 'none';
+}
+
+async function onProfilePhotoPicked(input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) { input.value = ''; return alert('사진 파일을 골라 주세요.'); }
+    try {
+        pendingProfilePhoto = await makeProfilePhoto(file);
+        renderProfilePreview();
+    } catch (e) {
+        console.error('프로필 사진 읽기 실패:', e);
+        alert('이 사진은 쓸 수 없습니다. 다른 사진을 골라 주세요.');
+    }
+    input.value = '';
+}
+
+function removeProfilePhoto() {
+    pendingProfilePhoto = null;
+    renderProfilePreview();
+}
+
+async function saveProfile() {
+    if (!currentUser) return;
+    const status = (document.getElementById('profile-status-input')?.value || '').trim().slice(0, STATUS_MAX);
+    const updates = { status: status || null };
+    if (pendingProfilePhoto !== undefined) updates.photo = pendingProfilePhoto || null;
+    try {
+        await database.ref(`users/${currentUser.id}`).update(updates);
+        currentUser.status = status;
+        if (pendingProfilePhoto !== undefined) currentUser.photo = pendingProfilePhoto || null;
+        const mine = usersCache[currentUser.id] || (usersCache[currentUser.id] = {});
+        if (status) mine.status = status; else delete mine.status;
+        if (pendingProfilePhoto !== undefined) { if (pendingProfilePhoto) mine.photo = pendingProfilePhoto; else delete mine.photo; }
+        updateAvatarsInDom();
+        updateSettingsPanel();
+        closeProfileEditor();
+    } catch (e) {
+        console.error('프로필 저장 실패:', e);
+        alert('프로필을 저장하지 못했습니다. 보안 규칙이 최신인지 확인해 주세요.');
+    }
+}
+
+// 다른 사람(또는 나) 프로필 카드
+function openProfileView(uid) {
+    if (!uid) return;
+    const u = usersCache[uid] || {};
+    const modal = document.getElementById('profile-view-modal');
+    if (!modal) return;
+    const name = u.name || uid;
+    const holder = document.getElementById('profile-view-avatar-holder');
+    if (holder) holder.innerHTML = avatarHtml(uid, name, 'avatar-xl', false);
+    document.getElementById('profile-view-name').innerText = name;
+    document.getElementById('profile-view-id').innerText = '@' + uid;
+    const st = getUserStatus(uid);
+    const stEl = document.getElementById('profile-view-status');
+    stEl.innerText = st;
+    stEl.style.display = st ? 'block' : 'none';
+    const isMe = !!(currentUser && uid === currentUser.id);
+    const chatBtn = document.getElementById('profile-view-chat');
+    chatBtn.style.display = isMe ? 'none' : 'inline-flex';
+    chatBtn.onclick = () => { closeProfileView(); startDirectChat(uid, name); };
+    const editBtn = document.getElementById('profile-view-edit');
+    if (editBtn) editBtn.style.display = isMe ? 'inline-flex' : 'none';
+    modal.style.display = 'flex';
+}
+
+function closeProfileView() {
+    const modal = document.getElementById('profile-view-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+
 function updateSettingsPanel() {
     if (!currentUser) return;
     updatePeopleTabLabel();
@@ -306,8 +485,15 @@ function updateSettingsPanel() {
     if (nameEl) nameEl.innerText = currentUser.name || '';
     if (idEl) idEl.innerText = '@' + currentUser.id;
     if (avatarEl) {
-        avatarEl.innerText = (currentUser.name || '?').charAt(0);
         avatarEl.style.background = getUserAvatarColor(currentUser.id);
+        const photo = getUserPhoto(currentUser.id);
+        avatarEl.innerHTML = photo ? `<img src="${escapeHtml(photo)}" alt="">` : escapeHtml((currentUser.name || '?').charAt(0));
+    }
+    const statusEl = document.getElementById('settings-status');
+    if (statusEl) {
+        const st = getUserStatus(currentUser.id) || currentUser.status || '';
+        statusEl.innerText = st || '상태 메시지를 적어 보세요';
+        statusEl.classList.toggle('empty-status', !st);
     }
     const adminRow = document.getElementById('settings-admin-row');
     if (adminRow) adminRow.style.display = checkIsAdmin(currentUser) ? 'flex' : 'none';
@@ -486,6 +672,8 @@ async function handleLogin() {
 // 로그인 성공 후 화면 전환 (직접 로그인·자동 로그인 공통)
 function completeLogin(userData, askNotification) {
     currentUser = { ...userData, groupId: userData.groupId || 'etc' };
+    usersCache[currentUser.id] = { ...userData };
+    startUsersListener();
 
     // 🧹 3단계: 서버에 남아 있던 예전 비밀번호 값(SHA-256)은 로그인할 때 지웁니다
     if (currentUser.password) {
@@ -738,6 +926,7 @@ function handleLogout() {
     }
 
     database.ref('rooms').off();
+    stopUsersListener();
     roomsListener = null;
     unreadCache = {};
     currentUser = null;
@@ -876,11 +1065,12 @@ function loadFriendsList() {
             const isTargetAdmin = checkIsAdmin(user);
             const userDiv = document.createElement('div');
             userDiv.className = 'person-item';
+            const st = (typeof user.status === 'string' ? user.status : '').slice(0, STATUS_MAX);
             userDiv.innerHTML = `
-                <div class="avatar" style="background:${getUserAvatarColor(user.id)}">${escapeHtml(String(user.name || '?').charAt(0))}</div>
-                <div class="person-body">
+                ${avatarHtml(user.id, user.name, '', true)}
+                <div class="person-body" onclick="openProfileView(${jsArg(user.id)})" role="button">
                     <div class="person-name">${escapeHtml(user.name || '')}${isTargetAdmin ? ' <i class="fa-solid fa-crown" style="color:#D69E2E;font-size:.75rem" title="관리자"></i>' : ''}</div>
-                    <div class="person-id">@${escapeHtml(user.id)}</div>
+                    <div class="person-id person-status ${st ? 'has-status' : ''}" data-uid="${escapeHtml(user.id)}">${escapeHtml(st || '@' + user.id)}</div>
                 </div>
                 <button class="btn btn-soft btn-sm" onclick="startDirectChat(${jsArg(user.id)}, ${jsArg(user.name)})"><i class="fa-regular fa-comment"></i> 대화</button>
             `;
@@ -1049,7 +1239,9 @@ async function enterChatRoom(roomId, roomTitle) {
         if (titleEl) titleEl.innerText = displayTitle || '대화방';
         const subEl = document.getElementById('chat-room-sub');
         const memberCount = Object.keys(currentRoomMembers || {}).length;
-        if (subEl) subEl.innerText = memberCount ? `${memberCount}명` : '';
+        const partnerUid = Object.keys(currentRoomMembers || {}).find(id => currentUser && id !== currentUser.id);
+        const partnerStatus = (memberCount === 2 && partnerUid) ? getUserStatus(partnerUid) : '';
+        if (subEl) subEl.innerText = partnerStatus || (memberCount ? `${memberCount}명` : '');
 
         const headerActions = document.getElementById('chat-header-actions');
         if (headerActions) {
@@ -1283,7 +1475,7 @@ function listenMessages(roomId) {
             msgDiv.dataset.sender = isMe ? '나' : (msg.senderName || '알 수 없음');
             msgDiv.innerHTML = `
                 ${isMe ? '' : (showAvatar
-                    ? `<div class="avatar avatar-sm" style="background:${userColor}">${escapeHtml((msg.senderName || '알').charAt(0))}</div>`
+                    ? avatarHtml(msg.senderId === 'system' ? '' : msg.senderId, msg.senderName || '알', 'avatar-sm', true)
                     : '<div class="avatar-spacer"></div>')}
                 <div class="msg-col">
                     ${showName ? `<div class="msg-name">${escapeHtml(msg.senderName || '알 수 없음')}</div>` : ''}
@@ -2136,8 +2328,9 @@ function loadChatRooms() {
             const memberCount = Object.keys(room.membersInfo || room.members || {}).length;
 
             let displayTitle = room.title || '대화방';
+            let partnerId = null;
             if (room.isDirect && room.membersInfo && currentUser) {
-                const partnerId = Object.keys(room.membersInfo).find(id => id !== currentUser.id);
+                partnerId = Object.keys(room.membersInfo).find(id => id !== currentUser.id) || null;
                 if (partnerId) displayTitle = room.membersInfo[partnerId];
             }
 
@@ -2148,7 +2341,7 @@ function loadChatRooms() {
             roomDiv.onclick = () => attemptEnterRoom(roomId, displayTitle, room.password);
 
             roomDiv.innerHTML = `
-                <div class="avatar" style="background:${getUserAvatarColor(room.isDirect ? displayTitle : roomId)}">${escapeHtml(displayTitle.charAt(0))}</div>
+                ${partnerId ? avatarHtml(partnerId, displayTitle, '', false) : `<div class="avatar" style="background:${getUserAvatarColor(roomId)}">${escapeHtml(displayTitle.charAt(0))}</div>`}
                 <div class="room-body">
                     <div class="room-top">
                         <span class="room-name">${escapeHtml(displayTitle)}${(!room.isDirect && memberCount > 2) ? `<span class="room-count">${memberCount}</span>` : ''}<span class="room-icons">${isLocked ? '<i class="fa-solid fa-lock" title="잠긴 방"></i>' : ''}</span>${(isAdminView && !isJoined) ? ' <span class="tag">관리자 보기</span>' : ''}</span>
@@ -2201,7 +2394,7 @@ function loadFriendsForCreateRoom() {
             const item = document.createElement('label');
             item.innerHTML = `
                 <input type="checkbox" value="${escapeHtml(user.id)}" data-name="${escapeHtml(user.name)}" class="create-room-friend-checkbox">
-                <div class="avatar avatar-sm" style="background:${getUserAvatarColor(user.id)}">${escapeHtml(String(user.name || '?').charAt(0))}</div>
+                ${avatarHtml(user.id, user.name, 'avatar-sm', false)}
                 <span>${escapeHtml(user.name)}</span>
             `;
             listEl.appendChild(item);
@@ -2682,7 +2875,7 @@ async function loadFriendsToInvite() {
                 const item = document.createElement('label');
                 item.innerHTML = `
                     <input type="checkbox" class="invite-friend-checkbox" value="${escapeHtml(user.id)}" data-name="${escapeHtml(user.name)}">
-                    <div class="avatar avatar-sm" style="background:${getUserAvatarColor(user.id)}">${escapeHtml(String(user.name || '?').charAt(0))}</div>
+                    ${avatarHtml(user.id, user.name, 'avatar-sm', false)}
                     <span>${escapeHtml(user.name)}</span>
                 `;
                 listEl.appendChild(item);

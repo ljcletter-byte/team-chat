@@ -20,7 +20,7 @@
 ## 구조
 
 - 순수 HTML/CSS/JS, 빌드 도구 없음.
-- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 2900줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
+- index.html(약 340줄): 화면 뼈대 + Firebase 초기화. app.js(약 3100줄): 앱 로직 전부(전역 함수). style.css, firebase-messaging-sw.js, manifest.json, icons/,
   database.rules.json(보안 규칙 — 콘솔에 붙여 넣는 원본), tests/(시험).
 - Firebase 8.10.1(옛 firebase.xxx() 방식, gstatic CDN)의 app·database(Realtime Database)·messaging을 씁니다. 프로젝트 ID my-team-chat-2712e.
 - Firebase 설정값(apiKey 등)은 웹앱용 공개 식별자이며 비밀이 아닙니다. index.html과 firebase-messaging-sw.js에 같은 값이 한 번씩 들어 있어서 바꿀 때는 둘 다 고칩니다.
@@ -53,6 +53,12 @@
     말풍선 아래 .reactions 칩(내 공감은 초록). 규칙: 그 방 사람만, 내 이름으로만, 5가지 값만, 있는 메시지에만.
   - 축하 효과: 방에 들어온 뒤 온 새 메시지(내 것 포함)에 생일 축하·축하해·🎉·🎂 등이 있으면 꽃가루(launchConfetti, 70개, 3.6초).
     설정 → 화면 → 축하 효과 켜기/끄기(localStorage 'wm.effects'), 시스템 "동작 줄이기"면 안 함.
+- 프로필(2026-12-05): users/{아이디}/photo(정사각 256px JPEG data URL, makeProfilePhoto로 가운데 잘라 만듦, 15만 글자 미만)·status(60자).
+  설정 맨 위 내 카드(#settings-me-card) → #profile-modal에서 사진 고르기·지우기·상태 입력·저장(saveProfile, users/{아이디}에 photo·status만 update).
+  로그인하면 users 전체를 하나의 듣기로 받아 usersCache에 두고(startUsersListener, 로그아웃 때 stopUsersListener), 아바타는 avatarHtml(uid, 이름, class, 누르면 카드)로
+  그리며 data-uid가 있어 사진이 바뀌면 updateAvatarsInDom이 바로 바꿉니다. 사진은 data:image/jpeg;base64,로 시작할 때만 그림.
+  사람(가족 목록·말풍선 옆 사진)을 누르면 #profile-view-modal 카드(사진·이름·상태·1:1 대화). 1:1 방 위쪽에는 인원 대신 상대 상태 메시지.
+  규칙: photo·status는 본인만, JPEG·크기·60자 확인.
 - 그룹: company(회사) / family(가족) / friends(친구) / etc(기타). 사용자의 groupId로 저장하고, 초대 링크로 가입하면 링크에 정해 둔 그룹이 됩니다.
 - 초대 링크는 ?invite=코드로 열면 가입 화면에 코드가 채워집니다(checkInviteUrlParam).
 - 화면에 글자를 넣을 때: HTML 안에는 escapeHtml, onclick="함수(...)" 인자에는 jsArg(값)을 씁니다('${escapeHtml(x)}' 형태 금지 — 따옴표가 풀려 코드가 실행됨).
@@ -89,6 +95,7 @@
   방 삭제는 만든 사람·관리자, users/{아이디}는 관리자만 쓰고 본인은 password(이제는 지우기용)·fcmToken·pushToken만, 초대 코드는 관리자만 만들고
   invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
   관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
+  프로필(2026-12-05 추가): users/{아이디}/photo·status는 본인만, photo는 data:image/jpeg;base64,로 시작·15만 글자 미만, status는 60자 이하.
   공감(2026-12-04 추가): messages/{방}/{메시지}/reactions/{아이디}는 그 방 사람이 자기 아이디로만, 정해진 5가지 값만(있는 메시지에만).
   재설정(2026-12-04 추가): resets는 관리자만 만들고 목록은 관리자만, 코드 하나는 누구나 읽기. 아직 연결 안 된 새 정식 계정이 "그 아이디용·미사용·24시간 안"
   코드를 같은 쓰기 안에서 사용 처리할 때만 users/{id}/authUid·resetCode, 예전 authUsers 삭제, loginVer 올리기(더 큰 v만)가 허용됨.
@@ -98,7 +105,8 @@
 
 ## 데이터 (Realtime Database)
 
-- users/{아이디}: id, name, role, groupId, createdAt, fcmToken(푸시 토큰), authUid(정식 계정 uid), inviteCode(2026-11-25 이후 가입자).
+- users/{아이디}: id, name, role, groupId, createdAt, fcmToken(푸시 토큰), authUid(정식 계정 uid), inviteCode(2026-11-25 이후 가입자),
+  photo(프로필 사진, 선택), status(상태 메시지, 선택).
   password(예전 SHA-256 값)는 3단계에서 정리 중 — 로그인 때·관리자 버튼으로 지워짐.
 - authUsers/{uid}: 아이디 (정식 계정 → 아이디 연결, 보안 규칙에서 쓰기 위함)
   pushToken도 있을 수 있으나 그것을 쓰는 requestPushNotificationPermission은 어디에서도 부르지 않습니다.
@@ -175,3 +183,4 @@
 - 2026-12-04 비밀번호 재설정 코드(관리자 발급, 24시간·1회), 계정 버전(loginVer), 관리자 회원 목록 정리, 규칙 추가(사용자 재게시 필요). 시험 210개.
 - 2026-12-04 두 번째 탭을 그룹 이름으로(관리자 "전체"·그룹별 목록), 사진 여러 장·자동 축소·중복 저장 제거, 대화방 안 검색. 시험 233개.
 - 2026-12-04 이모티콘 효과: 큰 이모지, 움직이는 이모지 스티커(Noto, CC BY 4.0), 공감(❤️👍😂😮😢, 규칙 추가), 축하 꽃가루(설정에서 끄기). 시험 262개.
+- 2026-12-05 이모티콘 20% 축소. 프로필 사진·상태 메시지(설정에서 편집, 목록·말풍선·1:1 방에 표시, 누르면 프로필 카드, 규칙 추가). 시험 286개.

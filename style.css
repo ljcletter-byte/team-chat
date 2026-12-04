@@ -757,3 +757,23 @@ button.settings-row:hover { background: var(--fill); }
     100% { transform: translate(var(--drift), 105vh) rotate(var(--spin)); opacity: .7; }
 }
 @media (prefers-reduced-motion: reduce) { #confetti-layer { display: none; } }
+
+/* 프로필 사진·상태 */
+.avatar { overflow: hidden; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar[role="button"] { cursor: pointer; }
+.avatar-lg { width: 3.5rem; height: 3.5rem; font-size: 1.375rem; }
+.avatar-xl { width: 6.5rem; height: 6.5rem; font-size: 2.5rem; margin: 0 auto; }
+button.me-card { width: 100%; text-align: left; }
+button.me-card:hover { background: var(--fill); }
+.me-text { flex: 1; min-width: 0; }
+.me-status { font-size: .875rem; color: var(--text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.me-status.empty-status { color: var(--text-muted); font-style: italic; }
+.me-edit { font-size: .8125rem; font-weight: 700; color: var(--accent-text); white-space: nowrap; }
+.person-body[role="button"] { cursor: pointer; }
+.person-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.person-status.has-status { color: var(--text-sub); }
+.profile-preview { margin: .25rem auto .75rem; }
+.profile-photo-actions { display: flex; gap: .5rem; justify-content: center; margin-bottom: .875rem; }
+.profile-card-avatar { margin-bottom: .75rem; }
+.profile-card-status { margin: .625rem 0 0; padding: .625rem .875rem; border-radius: 12px; background: var(--fill); color: var(--text); font-size: .9375rem; white-space: pre-wrap; word-break: break-word; }

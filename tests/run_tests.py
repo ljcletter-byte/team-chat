@@ -1035,6 +1035,8 @@ def main():
         src = page.get_attribute("#msg--A0060 .sticker img", "src") if page.locator("#msg--A0060 .sticker img").count() else ""
         check("이모지 하나(😂)는 말풍선 없이 움직이는 이모지로", src == "https://fonts.gstatic.com/s/e/notoemoji/latest/1f602/512.webp"
               and page.locator("#msg--A0060 .bubble").count() == 0, src)
+        sz = page.evaluate("[document.querySelector('#msg--A0060 .sticker').getBoundingClientRect().width, parseFloat(getComputedStyle(document.querySelector('#msg--A0061 .big-emoji')).fontSize)]")
+        check("이모티콘 크기 20% 줄임(스티커 96px, 이모지 2개 33px)", abs(sz[0] - 96) < 1 and abs(sz[1] - 33.28) < 0.5, str(sz))
         check("이모지 두세 개는 말풍선 없이 크게", page.locator("#msg--A0061 .big-emoji.n2").count() == 1 and page.locator("#msg--A0061 .bubble").count() == 0)
         check("글자와 섞이면 보통 말풍선", page.locator("#msg--A0062 .bubble").count() == 1 and page.locator("#msg--A0062 .big-emoji").count() == 0)
         check("움직이는 버전이 없는 이모지는 크게만", page.locator("#msg--A0063 .big-emoji.n1").count() == 1)

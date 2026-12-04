@@ -59,6 +59,9 @@
   그리며 data-uid가 있어 사진이 바뀌면 updateAvatarsInDom이 바로 바꿉니다. 사진은 data:image/jpeg;base64,로 시작할 때만 그림.
   사람(가족 목록·말풍선 옆 사진)을 누르면 #profile-view-modal 카드(사진·이름·상태·1:1 대화). 1:1 방 위쪽에는 인원 대신 상대 상태 메시지.
   규칙: photo·status는 본인만, JPEG·크기·60자 확인.
+- 방 정보 실시간(2026-12-05): 방에 들어가면 rooms/{방} 전체를 하나의 듣기로 받음(startRoomLiveListener, 나가면 stopRoomLiveListener).
+  readStatus·인원이 바뀌면 refreshUnreadMarks가 메시지 옆 안 읽은 숫자만 다시 계산(전체 다시 그리기 없음). 공지·일정 배너도 이 값(onRoomDataChanged)으로 그림.
+- 읽은 사람 보기: 안 읽은 숫자(button.msg-unread)나 길게 누르기 → "읽은 사람" → #read-receipts-sheet(안 읽음/읽음 이름). .msg-row의 data-ts·data-sender-id 사용.
 - 그룹: company(회사) / family(가족) / friends(친구) / etc(기타). 사용자의 groupId로 저장하고, 초대 링크로 가입하면 링크에 정해 둔 그룹이 됩니다.
 - 초대 링크는 ?invite=코드로 열면 가입 화면에 코드가 채워집니다(checkInviteUrlParam).
 - 화면에 글자를 넣을 때: HTML 안에는 escapeHtml, onclick="함수(...)" 인자에는 jsArg(값)을 씁니다('${escapeHtml(x)}' 형태 금지 — 따옴표가 풀려 코드가 실행됨).
@@ -184,3 +187,4 @@
 - 2026-12-04 두 번째 탭을 그룹 이름으로(관리자 "전체"·그룹별 목록), 사진 여러 장·자동 축소·중복 저장 제거, 대화방 안 검색. 시험 233개.
 - 2026-12-04 이모티콘 효과: 큰 이모지, 움직이는 이모지 스티커(Noto, CC BY 4.0), 공감(❤️👍😂😮😢, 규칙 추가), 축하 꽃가루(설정에서 끄기). 시험 262개.
 - 2026-12-05 이모티콘 20% 축소. 프로필 사진·상태 메시지(설정에서 편집, 목록·말풍선·1:1 방에 표시, 누르면 프로필 카드, 규칙 추가). 시험 286개.
+- 2026-12-05 읽은 사람 보기(숫자 누르기·길게 누르기), 안 읽은 숫자 실시간 갱신(방 정보 듣기). 시험 292개.

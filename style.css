@@ -777,3 +777,14 @@ button.me-card:hover { background: var(--fill); }
 .profile-photo-actions { display: flex; gap: .5rem; justify-content: center; margin-bottom: .875rem; }
 .profile-card-avatar { margin-bottom: .75rem; }
 .profile-card-status { margin: .625rem 0 0; padding: .625rem .875rem; border-radius: 12px; background: var(--fill); color: var(--text); font-size: .9375rem; white-space: pre-wrap; word-break: break-word; }
+
+/* 읽은 사람 보기 */
+button.msg-unread { padding: 0 .125rem; line-height: 1.2; cursor: pointer; text-align: inherit; }
+button.msg-unread:hover { text-decoration: underline; }
+.receipt-section { padding: .25rem .25rem .5rem; }
+.receipt-section + .receipt-section { border-top: 1px solid var(--border); padding-top: .5rem; }
+.receipt-title { font-size: .875rem; font-weight: 700; color: var(--text-sub); padding: .25rem .5rem .375rem; }
+.receipt-title b { color: var(--accent-text); }
+.receipt-person { display: flex; align-items: center; gap: .625rem; padding: .375rem .5rem; font-size: .9375rem; }
+.receipt-empty { font-size: .875rem; color: var(--text-muted); padding: .25rem .5rem .5rem; }
+#read-receipts-sheet .sheet { max-height: 75dvh; overflow-y: auto; }

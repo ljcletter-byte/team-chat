@@ -140,6 +140,7 @@ function backToRoomList() {
     closeChatMenu();
     closeMessageSearch();
     closeStickerPanel();
+    stopRoomLiveListener();
 
     document.getElementById('main-layout')?.classList.remove('in-room');
 
@@ -927,6 +928,7 @@ function handleLogout() {
 
     database.ref('rooms').off();
     stopUsersListener();
+    stopRoomLiveListener();
     roomsListener = null;
     unreadCache = {};
     currentUser = null;
@@ -1210,6 +1212,7 @@ async function enterChatRoom(roomId, roomTitle) {
     closeChatMenu();
     closeMessageSearch();
     closeStickerPanel();
+    startRoomLiveListener(roomId);
 
     const inputEl = document.getElementById('chat-input-text');
     if (inputEl && !inputEl.dataset.typingBound) {
@@ -1472,6 +1475,8 @@ function listenMessages(roomId) {
 
             msgDiv.className = `msg-row ${isMe ? 'me' : 'other'} ${sameGroupAsPrev ? 'cont' : ''}`;
             msgDiv.dataset.msgId = msgId;
+            msgDiv.dataset.ts = String(msg.timestamp || 0);
+            msgDiv.dataset.senderId = String(msg.senderId || '');
             msgDiv.dataset.sender = isMe ? '나' : (msg.senderName || '알 수 없음');
             msgDiv.innerHTML = `
                 ${isMe ? '' : (showAvatar
@@ -1482,7 +1487,7 @@ function listenMessages(roomId) {
                     <div class="msg-line">
                         ${contentHtml}
                         <div class="msg-meta">
-                            ${unreadCount > 0 ? `<span class="msg-unread">${unreadCount}</span>` : ''}
+                            ${unreadCount > 0 ? `<button class="msg-unread" onclick="openReadReceipts(${jsArg(msgId)})" aria-label="안 읽은 사람 ${unreadCount}명">${unreadCount}</button>` : ''}
                             ${showTime ? `<span class="msg-time">${escapeHtml(formatTime(msg.timestamp))}</span>` : ''}
                         </div>
                         ${msg.isDeleted ? '' : `<button class="msg-more" onclick="openMessageActions(${jsArg(msgId)})" aria-label="메시지 메뉴"><i class="fa-solid fa-ellipsis"></i></button>`}
@@ -1739,6 +1744,98 @@ async function sendSticker(code) {
 }
 
 // ==========================================
+// 👀 방 정보 실시간 듣기(읽음·인원·공지·일정) + 읽은 사람 보기
+// ==========================================
+let roomLiveRef = null;
+let roomLiveCb = null;
+let currentRoomData = {};
+
+function startRoomLiveListener(roomId) {
+    stopRoomLiveListener();
+    roomLiveRef = database.ref(`rooms/${roomId}`);
+    roomLiveCb = roomLiveRef.on('value', (snap) => {
+        if (roomId !== currentRoomId) return;
+        const room = snap.val() || {};
+        currentRoomData = room;
+        currentRoomReadStatus = room.readStatus || {};
+        currentRoomMembers = room.membersInfo || room.members || {};
+        currentRoomMembersJoinedAt = room.membersJoinedAt || {};
+        refreshUnreadMarks();
+        if (typeof onRoomDataChanged === 'function') onRoomDataChanged(room);
+    });
+}
+
+function stopRoomLiveListener() {
+    if (roomLiveRef && roomLiveCb) roomLiveRef.off('value', roomLiveCb);
+    roomLiveRef = null;
+    roomLiveCb = null;
+    currentRoomData = {};
+}
+
+function readersOf(msgId) {
+    const row = document.getElementById(`msg-${msgId}`);
+    if (!row) return null;
+    const ts = Number(row.dataset.ts) || 0;
+    const senderId = row.dataset.senderId;
+    const read = [], unread = [];
+    Object.keys(currentRoomMembers || {}).forEach((uid) => {
+        if (uid === senderId) return;
+        const name = (usersCache[uid] && usersCache[uid].name) || (typeof currentRoomMembers[uid] === 'string' ? currentRoomMembers[uid] : uid);
+        ((currentRoomReadStatus[uid] || 0) >= ts ? read : unread).push({ uid, name });
+    });
+    return { read, unread };
+}
+
+// 메시지 옆 안 읽은 숫자만 새로 계산 (대화 전체를 다시 그리지 않음)
+function refreshUnreadMarks() {
+    const box = document.getElementById('msg-box');
+    if (!box) return;
+    box.querySelectorAll('.msg-row[data-msg-id]').forEach((row) => {
+        const r = readersOf(row.dataset.msgId);
+        if (!r) return;
+        const meta = row.querySelector('.msg-meta');
+        if (!meta) return;
+        let mark = meta.querySelector('.msg-unread');
+        const n = r.unread.length;
+        if (n > 0) {
+            if (!mark) {
+                mark = document.createElement('button');
+                mark.className = 'msg-unread';
+                mark.onclick = () => openReadReceipts(row.dataset.msgId);
+                meta.insertBefore(mark, meta.firstChild);
+            }
+            mark.textContent = String(n);
+            mark.setAttribute('aria-label', `안 읽은 사람 ${n}명`);
+        } else if (mark) {
+            mark.remove();
+        }
+    });
+}
+
+function openReadReceipts(msgId) {
+    const r = readersOf(msgId);
+    if (!r) return;
+    let sheet = document.getElementById('read-receipts-sheet');
+    if (!sheet) {
+        sheet = document.createElement('div');
+        sheet.id = 'read-receipts-sheet';
+        sheet.className = 'sheet-overlay';
+        sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.style.display = 'none'; });
+        document.body.appendChild(sheet);
+    }
+    const person = (p) => `<div class="receipt-person">${avatarHtml(p.uid, p.name, 'avatar-sm', false)}<span>${escapeHtml(p.name)}</span></div>`;
+    sheet.innerHTML = `
+        <div class="sheet" role="dialog" aria-label="읽은 사람">
+            <div class="receipt-section"><div class="receipt-title">안 읽음 <b>${r.unread.length}</b></div>
+                ${r.unread.length ? r.unread.map(person).join('') : '<div class="receipt-empty">모두 읽었어요 👍</div>'}</div>
+            <div class="receipt-section"><div class="receipt-title">읽음 <b>${r.read.length}</b></div>
+                ${r.read.length ? r.read.map(person).join('') : '<div class="receipt-empty">아직 아무도 읽지 않았어요</div>'}</div>
+            <button class="sheet-btn cancel" onclick="document.getElementById('read-receipts-sheet').style.display='none'">닫기</button>
+        </div>`;
+    sheet.style.display = 'flex';
+}
+
+// ==========================================
 // 💬 메시지 길게 누르기(또는 ⋯) 메뉴: 답장·복사·삭제
 // ==========================================
 let renderedMessages = {};
@@ -1765,6 +1862,7 @@ function openMessageActions(msgId) {
             <div class="sheet-preview"><b></b><span></span></div>
             <div class="react-row">${reactRow}</div>
             <button class="sheet-btn" data-act="reply"><i class="fa-solid fa-reply"></i>답장</button>
+            <button class="sheet-btn" data-act="readers"><i class="fa-regular fa-eye"></i>읽은 사람</button>
             ${info.text ? '<button class="sheet-btn" data-act="copy"><i class="fa-regular fa-copy"></i>복사</button>' : ''}
             ${info.isMe ? '<button class="sheet-btn danger" data-act="delete"><i class="fa-regular fa-trash-can"></i>삭제</button>' : ''}
             <button class="sheet-btn cancel" data-act="cancel">닫기</button>
@@ -1792,6 +1890,7 @@ function handleMessageAction(act) {
     closeMessageActions();
     if (!info) return;
     if (act === 'reply') setReplyTarget(msgId, info.senderName, info.replyText);
+    else if (act === 'readers') openReadReceipts(msgId);
     else if (act === 'copy') {
         try { navigator.clipboard.writeText(info.text); } catch (e) {}
     } else if (act === 'delete') deleteMessage(msgId);

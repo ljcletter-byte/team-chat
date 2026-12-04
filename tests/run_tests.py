@@ -299,7 +299,7 @@ def main():
         after = page.evaluate("window.__fakeStats.reads['once:messages/*'] || 0")
         check("입력 중 표시만 바뀔 때 메시지 전체를 다시 읽지 않음", after - before == 0, f"{after - before}번 더 읽음")
         listeners = page.evaluate("window.__fakeStats.listeners")
-        check("탭을 여러 번 바꿔도 듣기가 쌓이지 않음 (전체 4개 이하)", listeners <= 4, f"듣기 {listeners}개")
+        check("탭을 여러 번 바꿔도 듣기가 쌓이지 않음 (방 목록·회원·메시지·입력 중·방 정보 = 5개 이하)", listeners <= 5, f"듣기 {listeners}개")
         before = page.evaluate("window.__fakeStats.reads['once:messages/*'] || 0")
         page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'새 글', timestamp: Date.now()}).then(()=>database.ref('rooms/-Room0001').update({lastMessage:'새 글', lastTimestamp: Date.now()}))")
         page.wait_for_timeout(500)
@@ -1179,6 +1179,29 @@ def main():
         check("잠근 뒤: JPEG 사진이 아니면 거절", attempt(page, "await database.ref('users/tester1/photo').set('javascript:alert(1)')") == "PERMISSION_DENIED")
         check("잠근 뒤: 너무 큰 사진은 거절", attempt(page, "await database.ref('users/tester1/photo').set('data:image/jpeg;base64,' + 'A'.repeat(160000))") == "PERMISSION_DENIED")
         check("잠근 뒤: 프로필 저장 김에 역할을 바꾸지 못함", attempt(page, "await database.ref('users/tester1').update({status: 'x', role: 'admin'})") == "PERMISSION_DENIED")
+        ctx.close()
+
+        print("[16] 읽은 사람 보기")
+        db = seed()
+        db["rooms"]["-Room0001"]["readStatus"] = {"tester1": NOW - 7_000_000, "tester3": NOW}
+        db["messages"]["-Room0001"]["-A0070"] = {"senderId": "tester1", "senderName": "가짜엄마", "text": "다들 읽었어요?", "timestamp": NOW - 100}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page); page.wait_for_timeout(300)
+        check("안 읽은 사람 수 1(가짜동생은 읽음)", page.inner_text("#msg--A0070 .msg-unread") == "1")
+        page.click("#msg--A0070 .msg-unread"); page.wait_for_timeout(200)
+        sheet = page.inner_text("#read-receipts-sheet")
+        check("숫자를 누르면 읽은/안 읽은 사람 이름", page.is_visible("#read-receipts-sheet") and "안 읽음 1" in " ".join(sheet.split())
+              and "가짜아빠" in sheet.split("읽음")[1] and "가짜동생" in sheet.split("읽음")[-1], sheet)
+        page.click("#read-receipts-sheet .sheet-btn.cancel")
+        page.evaluate("database.ref('rooms/-Room0001/readStatus/tester2').set(Date.now())"); page.wait_for_timeout(400)
+        check("다른 사람이 읽으면 숫자가 바로 사라짐(실시간)", page.locator("#msg--A0070 .msg-unread").count() == 0)
+        page.dispatch_event("#msg--A0070 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=readers]"); page.wait_for_timeout(200)
+        check("길게 누르기 메뉴의 '읽은 사람'", "모두 읽었어요" in page.inner_text("#read-receipts-sheet"))
+        page.click("#read-receipts-sheet .sheet-btn.cancel")
+        page.evaluate("backToRoomList()"); page.wait_for_timeout(200)
+        page.evaluate("database.ref('rooms/-Room0001/readStatus/tester3').set(1)"); page.wait_for_timeout(200)
+        check("방을 나오면 방 듣기도 멈춤", page.evaluate("window.__fakeStats.listeners") <= 3, str(page.evaluate("window.__fakeStats.listeners")))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
         # 일반 회원은 관리자 아님

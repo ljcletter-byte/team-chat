@@ -2663,7 +2663,7 @@ function loadChatRooms() {
                         <span class="room-time">${escapeHtml(formatListTime(room.lastTimestamp))}</span>
                     </div>
                     <div class="room-bottom">
-                        <span class="room-preview">${escapeHtml(room.lastMessage || '')}</span>
+                        <span class="room-preview">${(() => { const ev = upcomingEvents(room.schedules, 0); return ev.length ? `<span class="room-event">${eventIcon(ev[0].s.title)} 오늘 ${escapeHtml(String(ev[0].s.title || '').slice(0, 30))}</span> ` : ''; })()}${escapeHtml(room.lastMessage || '')}</span>
                         ${unreadCount > 0 ? `<span class="badge">${unreadCount > 99 ? '99+' : unreadCount}</span>` : ''}
                     </div>
                 </div>
@@ -2818,18 +2818,25 @@ function listenSharedSchedules() {
             return;
         }
 
-        snapshot.forEach((child) => {
-            const sched = child.val();
-            const schedId = child.key;
-
+        const items = [];
+        snapshot.forEach((child) => { items.push({ id: child.key, s: child.val() || {} }); });
+        items.forEach(it => { it.info = scheduleInfo(it.s); });
+        items.sort((x, y) => {
+            const px = x.info && x.info.days >= 0, py = y.info && y.info.days >= 0;
+            if (px !== py) return px ? -1 : 1;
+            if (!x.info || !y.info) return x.info ? -1 : (y.info ? 1 : 0);
+            return px ? x.info.days - y.info.days : y.info.days - x.info.days;
+        });
+        items.forEach(({ id: schedId, s: sched, info }) => {
             const item = document.createElement('div');
-            item.className = 'sched-item';
+            item.className = `sched-item${info && info.days < 0 ? ' past' : ''}${info && info.days === 0 ? ' today' : ''}`;
             item.innerHTML = `
                 <div class="sched-date">${escapeHtml(sched.date || '')}</div>
                 <div class="sched-body">
-                    <div class="sched-title">${escapeHtml(sched.title || '')}</div>
+                    <div class="sched-title">${escapeHtml(sched.title || '')}${sched.yearly === true ? ' <span class="tag">매년</span>' : ''}</div>
                     <div class="sched-by">${escapeHtml(sched.creatorName || '')} 님이 등록</div>
                 </div>
+                ${info ? `<span class="sched-dday">${escapeHtml(info.label)}</span>` : ''}
                 <button class="icon-btn" onclick="deleteSharedSchedule(${jsArg(schedId)})" aria-label="일정 삭제"><i class="fa-regular fa-trash-can"></i></button>
             `;
             listEl.appendChild(item);
@@ -2837,13 +2844,81 @@ function listenSharedSchedules() {
     });
 }
 
+// 날짜 계산: 'YYYY-MM-DD' → 오늘부터 며칠 남았는지(매년 반복이면 다음 돌아오는 날)
+function todayStart(now) {
+    const t = now ? new Date(now) : new Date();
+    return new Date(t.getFullYear(), t.getMonth(), t.getDate());
+}
+function todayKey(now) {
+    const t = todayStart(now);
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
+function scheduleInfo(sched, now) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String((sched && sched.date) || ''));
+    if (!m) return null;
+    const y = +m[1], mo = +m[2], da = +m[3];
+    if (mo < 1 || mo > 12 || da < 1 || da > 31) return null;
+    const today = todayStart(now);
+    const onYear = (yr) => {
+        const last = new Date(yr, mo, 0).getDate(); // 2월 29일 → 평년엔 28일
+        return new Date(yr, mo - 1, Math.min(da, last));
+    };
+    let target;
+    if (sched.yearly === true) {
+        target = onYear(today.getFullYear());
+        if (target < today) target = onYear(today.getFullYear() + 1);
+    } else {
+        target = onYear(y);
+    }
+    const days = Math.round((target - today) / 86400000);
+    let label = days === 0 ? '오늘' : (days > 0 ? `D-${days}` : '지난 일정');
+    if (days > 0 && days === 1) label = '내일';
+    return { days, label, target };
+}
+function upcomingEvents(schedules, withinDays, now) {
+    if (!schedules || typeof schedules !== 'object') return [];
+    return Object.keys(schedules)
+        .map(id => ({ id, s: schedules[id] || {}, info: scheduleInfo(schedules[id] || {}, now) }))
+        .filter(e => e.info && e.info.days >= 0 && e.info.days <= withinDays)
+        .sort((a, b) => a.info.days - b.info.days);
+}
+function eventIcon(title) {
+    return /생일|생신|탄생/.test(title || '') ? '🎂' : (/기념일|결혼|주년/.test(title || '') ? '💐' : '📅');
+}
+
+// 대화방 위 다가오는 일정 배너(오늘~7일 안)
+function renderEventBanner(schedules) {
+    const el = document.getElementById('event-banner');
+    if (!el) return;
+    const ev = upcomingEvents(schedules, 7);
+    if (!ev.length) { el.classList.add('hidden'); return; }
+    const first = ev[0];
+    const title = String(first.s.title || '').slice(0, 100);
+    const when = first.info.days === 0 ? '오늘' : (first.info.days === 1 ? '내일' : `D-${first.info.days}`);
+    el.querySelector('.event-text').innerHTML = `${eventIcon(title)} <strong>${escapeHtml(when)}</strong> ${escapeHtml(title)}${ev.length > 1 ? ` <span class="event-more">외 ${ev.length - 1}개</span>` : ''}`;
+    el.classList.toggle('today', first.info.days === 0);
+    el.classList.remove('hidden');
+    // 오늘 일정이 있으면 하루에 한 번 축하 효과
+    if (first.info.days === 0 && currentRoomId) {
+        const key = `wm.eventCelebrated.${currentRoomId}`;
+        let seen = '';
+        try { seen = localStorage.getItem(key) || ''; } catch (e) {}
+        if (seen !== todayKey()) {
+            try { localStorage.setItem(key, todayKey()); } catch (e) {}
+            launchConfetti();
+        }
+    }
+}
+
 async function addSharedSchedule() {
     const titleInput = document.getElementById('sched-title');
     const dateInput = document.getElementById('sched-date');
     if (!titleInput || !dateInput) return;
 
-    const title = titleInput.value.trim();
+    const title = titleInput.value.trim().slice(0, 100);
     const date = dateInput.value;
+    const yearlyInput = document.getElementById('sched-yearly');
+    const yearly = !!(yearlyInput && yearlyInput.checked);
 
     if (!title || !date) return alert('일정 제목과 날짜를 입력해 주세요.');
 
@@ -2851,6 +2926,7 @@ async function addSharedSchedule() {
         await database.ref(`rooms/${currentRoomId}/schedules`).push({
             title: title,
             date: date,
+            yearly: yearly,
             creatorId: currentUser.id,
             creatorName: currentUser.name,
             createdAt: Date.now()
@@ -2859,12 +2935,13 @@ async function addSharedSchedule() {
         await database.ref(`messages/${currentRoomId}`).push({
             senderId: 'system',
             senderName: '🗓️ 일정 알림',
-            text: `📢 [공유 일정] ${currentUser.name}님이 일정을 등록했습니다.\n📌 ${title} (${date})`,
+            text: `📢 [공유 일정] ${currentUser.name}님이 일정을 등록했습니다.\n📌 ${title} (${date}${yearly ? ', 매년' : ''})`,
             timestamp: Date.now()
         });
 
         titleInput.value = '';
         dateInput.value = '';
+        if (yearlyInput) yearlyInput.checked = false;
         toggleScheduleModal();
     } catch (error) {
         console.error("일정 등록 실패:", error);

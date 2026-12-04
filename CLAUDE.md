@@ -69,6 +69,10 @@
   카드에 선택지별 막대·인원·이름. 규칙: 그 방 사람이 자기 이름으로만, 투표 메시지·마감 전·0~5 숫자만.
 - 사진 모아보기(2026-12-05): ⋯ "사진 모아보기" → #gallery-modal(불러온 최근 100개 메시지 안의 사진, renderedMessages.imgSrc, 최신순 3칸 격자).
   크게 보기(#image-viewer-modal, openRoomPhoto)는 이전·다음(버튼·화살표 키·옆으로 밀기)·"n / 전체"·저장(a download, photo-날짜.jpg).
+- 기념일·다가오는 일정(2026-12-05): 일정에 "매년 반복"(yearly:true, 생일·기념일 — 태어난 해와 무관하게 다음 돌아오는 날, 2/29는 평년 2/28).
+  scheduleInfo가 D-day(오늘·내일·D-n·지난 일정) 계산, 일정 목록은 가까운 순(지난 일정은 맨 뒤·흐리게).
+  대화방 위 #event-banner(오늘~7일 안, 누르면 일정 창, renderEventBanner ← onRoomDataChanged), 오늘 일정이면 방마다 하루 한 번 꽃가루
+  (localStorage 'wm.eventCelebrated.{방}'), 방 목록 미리보기 앞에 "🎂 오늘 …". 규칙 추가 없음(방 사람 쓰기 규칙 안).
 - 그룹: company(회사) / family(가족) / friends(친구) / etc(기타). 사용자의 groupId로 저장하고, 초대 링크로 가입하면 링크에 정해 둔 그룹이 됩니다.
 - 초대 링크는 ?invite=코드로 열면 가입 화면에 코드가 채워집니다(checkInviteUrlParam).
 - 화면에 글자를 넣을 때: HTML 안에는 escapeHtml, onclick="함수(...)" 인자에는 jsArg(값)을 씁니다('${escapeHtml(x)}' 형태 금지 — 따옴표가 풀려 코드가 실행됨).
@@ -123,7 +127,7 @@
   pushToken도 있을 수 있으나 그것을 쓰는 requestPushNotificationPermission은 어디에서도 부르지 않습니다.
 - rooms/{방ID}: title, createdBy, creatorName, createdAt, lastMessage, lastTimestamp, isDirect(1:1 대화),
   members·membersInfo·membersJoinedAt(아이디별), password(방 비밀번호의 SHA-256 값, 선택).
-  하위: readStatus/{아이디}(마지막으로 읽은 시각), typing/{아이디}, pinnedBy/{아이디}, schedules/{일정ID}(공유 일정), notice(공지).
+  하위: readStatus/{아이디}(마지막으로 읽은 시각), typing/{아이디}, pinnedBy/{아이디}, schedules/{일정ID}(공유 일정: title·date·yearly·creatorId·creatorName·createdAt), notice(공지).
 - messages/{방ID}/{메시지ID}: senderId(시스템 메시지는 system), senderName, timestamp와 종류별 내용 —
   글은 text, 사진은 type:'image' + imageUrl·content, 파일은 type:'file' + fileName·fileSize·fileData. 답장은 replyTo(id·senderName·text).
   위치는 type:'location' + lat·lng(소수 6자리)·accuracy(m). lastMessage는 "📍 위치를 보냈습니다."
@@ -199,3 +203,4 @@
 - 2026-12-05 공지: 메시지를 공지로 올리기·직접 쓰기, 대화방 위 배너(펼치기·내리기). 시험 303개.
 - 2026-12-05 투표: 만들기(선택지 2~6개), 카드에 막대·인원·이름, 한 사람 한 표(바꾸기·취소), 만든 사람 마감, 규칙 추가. 시험 320개.
 - 2026-12-05 사진 모아보기(⋯ 메뉴, 격자), 크게 보기에서 이전·다음·밀어 넘기기·저장. 시험 328개.
+- 2026-12-05 기념일: 일정 "매년 반복", D-day 표시·가까운 순 정렬, 대화방 위 다가오는 일정 배너, 오늘 일정 꽃가루(하루 한 번)·방 목록 표시. 시험 339개.

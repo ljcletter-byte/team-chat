@@ -187,6 +187,12 @@
                         <button class="icon-btn notice-close" onclick="clearRoomNotice(event)" aria-label="공지 내리기" title="공지 내리기"><i class="fa-solid fa-xmark"></i></button>
                     </div>
 
+                    <!-- 다가오는 일정 -->
+                    <div id="event-banner" class="event-banner hidden" onclick="toggleScheduleModal()" role="button" aria-label="일정 보기">
+                        <span class="event-text"></span>
+                        <i class="fa-solid fa-chevron-right"></i>
+                    </div>
+
                     <!-- 대화 검색 -->
                     <div id="msg-search-bar" class="msg-search-bar hidden">
                         <i class="fa-solid fa-magnifying-glass"></i>
@@ -202,11 +208,12 @@
                             <button class="icon-btn" onclick="toggleScheduleModal()" aria-label="닫기"><i class="fa-solid fa-xmark"></i></button>
                         </div>
                         <div class="sched-form">
-                            <input type="text" id="sched-title" class="field" placeholder="일정 내용 (예: 할머니 생신 저녁)">
+                            <input type="text" id="sched-title" class="field" placeholder="일정 내용 (예: 할머니 생신 저녁)" maxlength="100">
                             <div class="row">
                                 <input type="date" id="sched-date" class="field" style="flex:1">
                                 <button class="btn btn-primary" onclick="addSharedSchedule()">등록</button>
                             </div>
+                            <label class="sched-yearly"><input type="checkbox" id="sched-yearly"> 매년 반복 (생일·기념일)</label>
                         </div>
                         <div id="schedule-list"></div>
                     </div>

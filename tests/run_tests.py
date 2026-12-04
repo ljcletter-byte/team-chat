@@ -1317,6 +1317,48 @@ def main():
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
+        print("[20] 기념일·다가오는 일정")
+        db = seed()
+        import datetime as _dt
+        _today = _dt.date.today()
+        def _d(days, year=None):
+            x = _today + _dt.timedelta(days=days)
+            return f"{year or x.year:04d}-{x.month:02d}-{x.day:02d}"
+        db["rooms"]["-Room0001"]["schedules"] = {
+            "-S1": {"title": "가짜 할머니 생신", "date": _d(0, 1950), "yearly": True, "creatorId": "tester2", "creatorName": "가짜아빠", "createdAt": NOW},
+            "-S2": {"title": "가짜 소풍", "date": _d(3), "creatorId": "tester2", "creatorName": "가짜아빠", "createdAt": NOW},
+            "-S3": {"title": "지난 모임", "date": _d(-5), "creatorId": "tester2", "creatorName": "가짜아빠", "createdAt": NOW},
+            "-S4": {"title": "<b>먼 일정</b>", "date": _d(40), "creatorId": "tester2", "creatorName": "가짜아빠", "createdAt": NOW},
+        }
+        ctx, page = new_page(browser, db)
+        login(page, "tester1")
+        page.wait_for_timeout(300)
+        check("방 목록에 오늘 일정 표시", "오늘 가짜 할머니 생신" in page.inner_text("#room-item--Room0001"))
+        enter_room(page); page.wait_for_timeout(300)
+        check("대화방 위 배너: 오늘 생신(매년, 태어난 해와 무관) 외 1개", page.is_visible("#event-banner") and "오늘" in page.inner_text("#event-banner")
+              and "가짜 할머니 생신" in page.inner_text("#event-banner") and "외 1개" in page.inner_text("#event-banner") and "🎂" in page.inner_text("#event-banner"))
+        check("오늘 일정이면 축하 꽃가루(하루 한 번)", page.locator("#confetti-layer").count() == 1)
+        page.evaluate("document.getElementById('confetti-layer') && document.getElementById('confetti-layer').remove(); backToRoomList()"); page.wait_for_timeout(200)
+        enter_room(page); page.wait_for_timeout(300)
+        check("같은 날 다시 들어오면 꽃가루 없음", page.locator("#confetti-layer").count() == 0)
+        page.click("#event-banner"); page.wait_for_timeout(300)
+        rows = [r.strip() for r in page.locator("#schedule-list .sched-item .sched-title").all_inner_texts()]
+        check("배너를 누르면 일정 목록(가까운 순, 지난 일정은 맨 뒤)", rows[:2] == ["가짜 할머니 생신 매년", "가짜 소풍"] and rows[-1] == "지난 모임", str(rows))
+        ddays = page.locator("#schedule-list .sched-dday").all_inner_texts()
+        check("D-day 표시(오늘·D-3·D-40·지난 일정)", ddays == ["오늘", "D-3", "D-40", "지난 일정"], str(ddays))
+        check("일정 제목 글자 그대로", "<b>먼 일정</b>" in page.inner_text("#schedule-list"))
+        page.fill("#sched-title", "가짜 결혼기념일"); page.fill("#sched-date", _d(1, 2000)); page.check("#sched-yearly")
+        page.click("#schedule-modal .btn-primary"); page.wait_for_timeout(400)
+        saved = [s for s in page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["schedules"].values() if s["title"] == "가짜 결혼기념일"]
+        check("매년 반복 일정 등록", len(saved) == 1 and saved[0].get("yearly") is True)
+        check("배너에 가장 가까운 일정 유지(오늘 외 2개)", "외 2개" in page.inner_text("#event-banner"))
+        r = page.evaluate("""() => [scheduleInfo({date:'2000-02-29', yearly:true}, new Date(2027,1,20)).days,
+                                    scheduleInfo({date:'2026-12-31', yearly:true}, new Date(2027,0,2)).label,
+                                    scheduleInfo({date:'nope'}), scheduleInfo({date:'2027-01-03'}, new Date(2027,0,2)).label]""")
+        check("날짜 계산(윤일→평년 2/28, 해 넘김, 이상한 날짜, 내일)", r == [8, "D-363", None, "내일"], str(r))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

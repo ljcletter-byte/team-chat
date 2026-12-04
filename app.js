@@ -1257,6 +1257,7 @@ async function enterChatRoom(roomId, roomTitle) {
                 <button class="icon-btn" onclick="toggleChatMenu(event)" aria-label="메뉴" title="메뉴"><i class="fa-solid fa-ellipsis"></i></button>
                 <div id="chat-menu" class="menu hidden" role="menu">
                     <button class="menu-item" onclick="closeChatMenu(); toggleInviteMemberModal()"><i class="fa-solid fa-user-plus"></i>대화상대 초대</button>
+                    <button class="menu-item" onclick="closeChatMenu(); openNoticeEditor()"><i class="fa-solid fa-bullhorn"></i>공지 쓰기</button>
                     <button class="menu-item" onclick="closeChatMenu(); openMessageSearch()"><i class="fa-solid fa-magnifying-glass"></i>대화 검색</button>
                     <button class="menu-item" onclick="closeChatMenu(); toggleScheduleModal()"><i class="fa-regular fa-calendar"></i>함께 보는 일정</button>
                     <div class="menu-sep"></div>
@@ -1463,6 +1464,7 @@ function listenMessages(roomId) {
                 myReaction: (msg.reactions && currentUser && REACTION_EMOJI[msg.reactions[currentUser.id]]) ? msg.reactions[currentUser.id] : null,
                 text: msg.isDeleted ? '' : (msg.type === 'sticker' ? stickerChar(msg.sticker) : msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
                 searchText: msg.isDeleted ? '' : String(msg.text || msg.fileName || ''),
+                noticeText: (!msg.isDeleted && !msg.type && typeof msg.text === 'string') ? msg.text : '',
                 replyText: msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
                 isMe,
                 isDeleted: !!msg.isDeleted
@@ -1836,6 +1838,86 @@ function openReadReceipts(msgId) {
 }
 
 // ==========================================
+// 📢 공지 (rooms/{방}/notice = {text, byId, byName, at})
+// ==========================================
+const NOTICE_MAX = 300;
+
+function onRoomDataChanged(room) {
+    renderNotice(room.notice);
+    if (typeof renderEventBanner === 'function') renderEventBanner(room.schedules);
+}
+
+function renderNotice(notice) {
+    const bar = document.getElementById('room-notice');
+    if (!bar) return;
+    const text = notice && typeof notice.text === 'string' ? notice.text.slice(0, NOTICE_MAX) : '';
+    bar.classList.toggle('hidden', !text);
+    if (!text) return;
+    bar.querySelector('.notice-text').innerText = text;
+    bar.querySelector('.notice-by').innerText = notice.byName ? `${notice.byName} 님` : '';
+}
+
+function toggleNoticeExpand() {
+    document.getElementById('room-notice')?.classList.toggle('expanded');
+}
+
+function openNoticeEditor(prefill) {
+    if (!currentRoomId) return;
+    const modal = document.getElementById('notice-modal');
+    const input = document.getElementById('notice-input');
+    if (!modal || !input) return;
+    const cur = currentRoomData && currentRoomData.notice && currentRoomData.notice.text;
+    input.value = (prefill !== undefined ? prefill : (cur || '')).slice(0, NOTICE_MAX);
+    modal.style.display = 'flex';
+    setTimeout(() => input.focus(), 50);
+}
+
+function closeNoticeEditor() {
+    const modal = document.getElementById('notice-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+async function saveNotice() {
+    const text = (document.getElementById('notice-input')?.value || '').trim().slice(0, NOTICE_MAX);
+    if (!text) return alert('공지 내용을 적어 주세요.');
+    await setRoomNotice(text);
+    closeNoticeEditor();
+}
+
+async function setRoomNotice(text) {
+    if (!currentRoomId || !currentUser) return;
+    const roomId = currentRoomId;
+    try {
+        await database.ref(`rooms/${roomId}/notice`).set({
+            text: String(text).slice(0, NOTICE_MAX),
+            byId: currentUser.id,
+            byName: currentUser.name,
+            at: Date.now()
+        });
+        await database.ref(`messages/${roomId}`).push({
+            senderId: 'system',
+            senderName: '📢 공지',
+            text: `📢 ${currentUser.name}님이 공지를 올렸습니다.`,
+            timestamp: Date.now()
+        });
+    } catch (e) {
+        console.error('공지 저장 실패:', e);
+        alert('공지를 올리지 못했습니다.');
+    }
+}
+
+async function clearRoomNotice(event) {
+    if (event) event.stopPropagation();
+    if (!currentRoomId) return;
+    if (!confirm('공지를 내릴까요?')) return;
+    try {
+        await database.ref(`rooms/${currentRoomId}/notice`).remove();
+    } catch (e) {
+        console.error('공지 내리기 실패:', e);
+    }
+}
+
+// ==========================================
 // 💬 메시지 길게 누르기(또는 ⋯) 메뉴: 답장·복사·삭제
 // ==========================================
 let renderedMessages = {};
@@ -1864,6 +1946,7 @@ function openMessageActions(msgId) {
             <button class="sheet-btn" data-act="reply"><i class="fa-solid fa-reply"></i>답장</button>
             <button class="sheet-btn" data-act="readers"><i class="fa-regular fa-eye"></i>읽은 사람</button>
             ${info.text ? '<button class="sheet-btn" data-act="copy"><i class="fa-regular fa-copy"></i>복사</button>' : ''}
+            ${info.noticeText ? '<button class="sheet-btn" data-act="notice"><i class="fa-solid fa-bullhorn"></i>공지로 올리기</button>' : ''}
             ${info.isMe ? '<button class="sheet-btn danger" data-act="delete"><i class="fa-regular fa-trash-can"></i>삭제</button>' : ''}
             <button class="sheet-btn cancel" data-act="cancel">닫기</button>
         </div>`;
@@ -1891,6 +1974,7 @@ function handleMessageAction(act) {
     if (!info) return;
     if (act === 'reply') setReplyTarget(msgId, info.senderName, info.replyText);
     else if (act === 'readers') openReadReceipts(msgId);
+    else if (act === 'notice') openNoticeEditor(info.noticeText);
     else if (act === 'copy') {
         try { navigator.clipboard.writeText(info.text); } catch (e) {}
     } else if (act === 'delete') deleteMessage(msgId);

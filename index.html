@@ -180,6 +180,13 @@
                         <div id="chat-header-actions"></div>
                     </div>
 
+                    <!-- 공지 -->
+                    <div id="room-notice" class="room-notice hidden" onclick="toggleNoticeExpand()" role="button" aria-label="공지 펼치기">
+                        <i class="fa-solid fa-bullhorn"></i>
+                        <div class="notice-body"><div class="notice-text"></div><div class="notice-by"></div></div>
+                        <button class="icon-btn notice-close" onclick="clearRoomNotice(event)" aria-label="공지 내리기" title="공지 내리기"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+
                     <!-- 대화 검색 -->
                     <div id="msg-search-bar" class="msg-search-bar hidden">
                         <i class="fa-solid fa-magnifying-glass"></i>
@@ -293,6 +300,19 @@
             <div class="modal-actions">
                 <button class="btn btn-secondary" onclick="toggleFindAccountModal()">닫기</button>
                 <button class="btn btn-primary" onclick="handlePasswordReset()">새 비밀번호 정하기</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 공지 쓰기 -->
+    <div id="notice-modal" class="modal-overlay" style="display:none;">
+        <div class="modal-card">
+            <h3 class="modal-title"><i class="fa-solid fa-bullhorn" style="color:var(--accent)"></i> 공지</h3>
+            <p class="modal-desc">대화방 맨 위에 고정돼요. 새 공지를 올리면 예전 공지는 바뀝니다.</p>
+            <textarea id="notice-input" class="field notice-textarea" maxlength="300" placeholder="예: 설날 모임 1월 28일 낮 12시, 할머니 댁"></textarea>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" onclick="closeNoticeEditor()">취소</button>
+                <button class="btn btn-primary" onclick="saveNotice()">공지 올리기</button>
             </div>
         </div>
     </div>

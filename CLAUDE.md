@@ -62,6 +62,8 @@
 - 방 정보 실시간(2026-12-05): 방에 들어가면 rooms/{방} 전체를 하나의 듣기로 받음(startRoomLiveListener, 나가면 stopRoomLiveListener).
   readStatus·인원이 바뀌면 refreshUnreadMarks가 메시지 옆 안 읽은 숫자만 다시 계산(전체 다시 그리기 없음). 공지·일정 배너도 이 값(onRoomDataChanged)으로 그림.
 - 읽은 사람 보기: 안 읽은 숫자(button.msg-unread)나 길게 누르기 → "읽은 사람" → #read-receipts-sheet(안 읽음/읽음 이름). .msg-row의 data-ts·data-sender-id 사용.
+- 공지(2026-12-05): rooms/{방}/notice = {text(300자), byId, byName, at}. 길게 누르기 "공지로 올리기"(글 메시지만) 또는 ⋯ "공지 쓰기" → #notice-modal.
+  대화방 위 #room-notice 배너(누르면 펼침, ✕로 내리기), 올리면 system 메시지. 방 사람 누구나 올리고 내릴 수 있음(규칙 추가 없음).
 - 그룹: company(회사) / family(가족) / friends(친구) / etc(기타). 사용자의 groupId로 저장하고, 초대 링크로 가입하면 링크에 정해 둔 그룹이 됩니다.
 - 초대 링크는 ?invite=코드로 열면 가입 화면에 코드가 채워집니다(checkInviteUrlParam).
 - 화면에 글자를 넣을 때: HTML 안에는 escapeHtml, onclick="함수(...)" 인자에는 jsArg(값)을 씁니다('${escapeHtml(x)}' 형태 금지 — 따옴표가 풀려 코드가 실행됨).
@@ -115,7 +117,7 @@
   pushToken도 있을 수 있으나 그것을 쓰는 requestPushNotificationPermission은 어디에서도 부르지 않습니다.
 - rooms/{방ID}: title, createdBy, creatorName, createdAt, lastMessage, lastTimestamp, isDirect(1:1 대화),
   members·membersInfo·membersJoinedAt(아이디별), password(방 비밀번호의 SHA-256 값, 선택).
-  하위: readStatus/{아이디}(마지막으로 읽은 시각), typing/{아이디}, pinnedBy/{아이디}, schedules/{일정ID}(공유 일정).
+  하위: readStatus/{아이디}(마지막으로 읽은 시각), typing/{아이디}, pinnedBy/{아이디}, schedules/{일정ID}(공유 일정), notice(공지).
 - messages/{방ID}/{메시지ID}: senderId(시스템 메시지는 system), senderName, timestamp와 종류별 내용 —
   글은 text, 사진은 type:'image' + imageUrl·content, 파일은 type:'file' + fileName·fileSize·fileData. 답장은 replyTo(id·senderName·text).
   위치는 type:'location' + lat·lng(소수 6자리)·accuracy(m). lastMessage는 "📍 위치를 보냈습니다."
@@ -188,3 +190,4 @@
 - 2026-12-04 이모티콘 효과: 큰 이모지, 움직이는 이모지 스티커(Noto, CC BY 4.0), 공감(❤️👍😂😮😢, 규칙 추가), 축하 꽃가루(설정에서 끄기). 시험 262개.
 - 2026-12-05 이모티콘 20% 축소. 프로필 사진·상태 메시지(설정에서 편집, 목록·말풍선·1:1 방에 표시, 누르면 프로필 카드, 규칙 추가). 시험 286개.
 - 2026-12-05 읽은 사람 보기(숫자 누르기·길게 누르기), 안 읽은 숫자 실시간 갱신(방 정보 듣기). 시험 292개.
+- 2026-12-05 공지: 메시지를 공지로 올리기·직접 쓰기, 대화방 위 배너(펼치기·내리기). 시험 303개.

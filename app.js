@@ -1331,6 +1331,9 @@ function listenMessages(roomId) {
                 if (isCelebrationText(msg.text)) setTimeout(launchConfetti, 50);
             }
 
+            if (!isMe && !isSystem && msg.timestamp >= roomListenTime && !notifiedMsgIds.has(msgId) && isRoomMuted(currentRoomId)) {
+                notifiedMsgIds.add(msgId); // 알림 끈 방: 본 것으로만 기록(나중에 켜도 지난 메시지는 울리지 않음)
+            }
             if (!isMe && !isSystem && msg.timestamp >= roomListenTime && !notifiedMsgIds.has(msgId)) {
                 notifiedMsgIds.add(msgId);
 
@@ -1455,12 +1458,12 @@ function listenMessages(roomId) {
                     ? `<a href="${escapeHtml(fileHref)}" download="${escapeHtml(msg.fileName || 'file')}">내려받기</a>`
                     : `<span class="muted">파일을 열 수 없습니다</span>`;
                 contentHtml = `
-                    <div class="bubble bubble-target msg-file">
+                    <div class="bubble bubble-target tail msg-file">
                         <i class="fa-regular fa-file-lines"></i>
                         <div><div class="file-name">${escapeHtml(msg.fileName || 'file')}</div>${fileLinkHtml}</div>
                     </div>`;
             } else {
-                contentHtml = `<div class="bubble bubble-target">${replyQuoteHtml}<div class="bubble-text">${escapeHtml(msg.text || msg.content || '')}</div></div>`;
+                contentHtml = `<div class="bubble bubble-target tail">${replyQuoteHtml}<div class="bubble-text">${escapeHtml(msg.text || msg.content || '')}</div></div>`;
             }
 
             renderedMessages[msgId] = {
@@ -1708,14 +1711,30 @@ function setEffects(on) {
 }
 
 // 스티커 창
+function togglePlusPanel() {
+    const panel = document.getElementById('plus-panel');
+    if (!panel) return;
+    const willOpen = panel.classList.contains('hidden');
+    closeStickerPanel();
+    if (willOpen) {
+        panel.classList.remove('hidden');
+        document.getElementById('plus-btn')?.classList.add('active');
+    }
+}
+function closePlusPanel() {
+    document.getElementById('plus-panel')?.classList.add('hidden');
+    document.getElementById('plus-btn')?.classList.remove('active');
+}
 function toggleStickerPanel() {
     const panel = document.getElementById('sticker-panel');
     if (!panel) return;
+    closePlusPanel();
     if (!panel.dataset.built) buildStickerPanel(panel);
     panel.classList.toggle('hidden');
     document.getElementById('sticker-btn')?.classList.toggle('active', !panel.classList.contains('hidden'));
 }
 function closeStickerPanel() {
+    closePlusPanel();
     document.getElementById('sticker-panel')?.classList.add('hidden');
     document.getElementById('sticker-btn')?.classList.remove('active');
 }
@@ -2192,12 +2211,14 @@ async function deleteChatRoom(roomId) {
     }
 }
 
-async function leaveChatRoom() {
-    if (!currentRoomId || !currentUser || !confirm("대화방에서 나가시겠습니까?")) return;
+async function leaveChatRoom(targetRoomId, title) {
+    const roomId = (typeof targetRoomId === 'string' && targetRoomId) ? targetRoomId : currentRoomId;
+    if (!roomId || !currentUser) return;
+    if (!confirm(title ? `'${title}' 대화방에서 나가시겠습니까?` : "대화방에서 나가시겠습니까?")) return;
+    const isOpen = roomId === currentRoomId;
 
     try {
-        const roomId = currentRoomId;
-        setTypingStatus(false);
+        if (isOpen) setTypingStatus(false);
 
         await database.ref(`messages/${roomId}`).push({
             senderId: 'system',
@@ -2214,10 +2235,11 @@ async function leaveChatRoom() {
             [`typing/${currentUser.id}`]: null
         });
 
-        database.ref(`messages/${roomId}`).off();
-        if (typingListener) database.ref(`rooms/${roomId}/typing`).off('value', typingListener);
-
-        backToRoomList();
+        if (isOpen) {
+            database.ref(`messages/${roomId}`).off();
+            if (typingListener) database.ref(`rooms/${roomId}/typing`).off('value', typingListener);
+            backToRoomList();
+        }
         loadChatRooms();
     } catch (error) {
         console.error("방 나가기 실패:", error);
@@ -2416,7 +2438,7 @@ async function sendImageMessage(fileInput) {
     }
 
     sendingPhotos = true;
-    const attachBtn = document.querySelector('.attach-btn');
+    const attachBtn = document.getElementById('plus-btn');
     if (attachBtn) attachBtn.classList.add('busy');
     const roomId = currentRoomId;
     let sent = 0, failed = 0, lastTs = 0;
@@ -2629,6 +2651,18 @@ function loadChatRooms() {
 
         if (renderId !== currentRenderId) return;
 
+        roomListCache = validRooms;
+        renderRoomList();
+    });
+}
+
+// 방 목록 화면 그리기(데이터는 roomListCache). 알림 끄기처럼 기기에만 저장한 설정이 바뀌면 이것만 다시 부릅니다.
+let roomListCache = [];
+function renderRoomList() {
+    const chatListEl = document.getElementById('chat-list');
+    if (!chatListEl) return;
+    const validRooms = roomListCache;
+    const isAdminView = checkIsAdmin(currentUser);
         chatListEl.innerHTML = '';
         if (validRooms.length === 0) {
             chatListEl.innerHTML = EMPTY_ROOMS_HTML;
@@ -2640,6 +2674,7 @@ function loadChatRooms() {
         validRooms.forEach(({ roomId, room, unreadCount, isJoined }) => {
             const isPinned = !!(room.pinnedBy && currentUser && room.pinnedBy[currentUser.id]);
             const isLocked = !!room.password;
+            const isMuted = isRoomMuted(roomId);
             const memberCount = Object.keys(room.membersInfo || room.members || {}).length;
 
             let displayTitle = room.title || '대화방';
@@ -2653,28 +2688,101 @@ function loadChatRooms() {
             roomDiv.className = `chat-room-item ${currentRoomId === roomId ? 'active-room' : ''}`;
             roomDiv.id = `room-item-${roomId}`;
             roomDiv.setAttribute("data-title", displayTitle);
-            roomDiv.onclick = () => attemptEnterRoom(roomId, displayTitle, room.password);
+            roomDiv.dataset.roomId = roomId;
+            roomDiv.onclick = () => { if (Date.now() - roomLongPressAt < 800) return; attemptEnterRoom(roomId, displayTitle, room.password); };
 
             roomDiv.innerHTML = `
                 ${partnerId ? avatarHtml(partnerId, displayTitle, '', false) : `<div class="avatar" style="background:${getUserAvatarColor(roomId)}">${escapeHtml(displayTitle.charAt(0))}</div>`}
                 <div class="room-body">
                     <div class="room-top">
-                        <span class="room-name">${escapeHtml(displayTitle)}${(!room.isDirect && memberCount > 2) ? `<span class="room-count">${memberCount}</span>` : ''}<span class="room-icons">${isLocked ? '<i class="fa-solid fa-lock" title="잠긴 방"></i>' : ''}</span>${(isAdminView && !isJoined) ? ' <span class="tag">관리자 보기</span>' : ''}</span>
+                        <span class="room-name">${escapeHtml(displayTitle)}${(!room.isDirect && memberCount > 2) ? `<span class="room-count">${memberCount}</span>` : ''}<span class="room-icons">${isPinned ? '<i class="fa-solid fa-thumbtack" title="고정된 방"></i>' : ''}${isMuted ? '<i class="fa-solid fa-bell-slash" title="알림 끈 방"></i>' : ''}${isLocked ? '<i class="fa-solid fa-lock" title="잠긴 방"></i>' : ''}</span>${(isAdminView && !isJoined) ? ' <span class="tag">관리자 보기</span>' : ''}</span>
                         <span class="room-time">${escapeHtml(formatListTime(room.lastTimestamp))}</span>
                     </div>
                     <div class="room-bottom">
                         <span class="room-preview">${(() => { const ev = upcomingEvents(room.schedules, 0); return ev.length ? `<span class="room-event">${eventIcon(ev[0].s.title)} 오늘 ${escapeHtml(String(ev[0].s.title || '').slice(0, 30))}</span> ` : ''; })()}${escapeHtml(room.lastMessage || '')}</span>
-                        ${unreadCount > 0 ? `<span class="badge">${unreadCount > 99 ? '99+' : unreadCount}</span>` : ''}
+                        ${unreadCount > 0 ? `<span class="badge${isMuted ? ' muted' : ''}">${unreadCount > 99 ? '99+' : unreadCount}</span>` : ''}
                     </div>
                 </div>
-                <button class="pin-btn ${isPinned ? 'pinned' : ''}" onclick="togglePinRoom(${jsArg(roomId)}, event)" aria-label="${isPinned ? '고정 해제' : '맨 위에 고정'}" title="${isPinned ? '고정 해제' : '맨 위에 고정'}"><i class="fa-solid fa-thumbtack"></i></button>
+                <button class="room-more" onclick="event.stopPropagation(); openRoomActions(${jsArg(roomId)})" aria-label="방 메뉴" title="방 메뉴"><i class="fa-solid fa-ellipsis-vertical"></i></button>
             `;
             fragment.appendChild(roomDiv);
         });
 
         chatListEl.appendChild(fragment);
-    });
 }
+
+// ==========================================
+// 🔕 방 알림 끄기(이 기기만) + 방 길게 누르기 메뉴(고정·알림·나가기)
+// ==========================================
+let roomLongPressAt = 0;
+function mutedRooms() {
+    try { const v = JSON.parse(localStorage.getItem('wm.muted') || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+function isRoomMuted(roomId) { return !!roomId && mutedRooms().includes(roomId); }
+function toggleRoomMute(roomId) {
+    const list = mutedRooms();
+    const i = list.indexOf(roomId);
+    if (i >= 0) list.splice(i, 1); else list.push(roomId);
+    try { localStorage.setItem('wm.muted', JSON.stringify(list)); } catch (e) {}
+    renderRoomList();
+}
+
+function openRoomActions(roomId) {
+    const item = roomListCache.find(r => r.roomId === roomId);
+    if (!item) return;
+    const isPinned = !!(item.room.pinnedBy && currentUser && item.room.pinnedBy[currentUser.id]);
+    const muted = isRoomMuted(roomId);
+    const title = document.getElementById(`room-item-${roomId}`)?.getAttribute('data-title') || item.room.title || '대화방';
+    let sheet = document.getElementById('room-action-sheet');
+    if (!sheet) {
+        sheet = document.createElement('div');
+        sheet.id = 'room-action-sheet';
+        sheet.className = 'sheet-overlay';
+        sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.style.display = 'none'; });
+        document.body.appendChild(sheet);
+    }
+    sheet.innerHTML = `
+        <div class="sheet" role="menu">
+            <div class="sheet-preview"><b></b></div>
+            <button class="sheet-btn" data-act="pin"><i class="fa-solid fa-thumbtack"></i>${isPinned ? '고정 해제' : '맨 위에 고정'}</button>
+            <button class="sheet-btn" data-act="mute"><i class="fa-solid ${muted ? 'fa-bell' : 'fa-bell-slash'}"></i>${muted ? '알림 켜기' : '알림 끄기 (이 기기)'}</button>
+            ${item.isJoined ? '<button class="sheet-btn danger" data-act="leave"><i class="fa-solid fa-arrow-right-from-bracket"></i>나가기</button>' : ''}
+            <button class="sheet-btn cancel" data-act="cancel">닫기</button>
+        </div>`;
+    sheet.querySelector('.sheet-preview b').innerText = title;
+    sheet.querySelectorAll('.sheet-btn').forEach(btn => btn.addEventListener('click', () => {
+        sheet.style.display = 'none';
+        const act = btn.dataset.act;
+        if (act === 'pin') togglePinRoom(roomId);
+        else if (act === 'mute') toggleRoomMute(roomId);
+        else if (act === 'leave') leaveChatRoom(roomId, title);
+    }));
+    sheet.style.display = 'flex';
+}
+
+(function bindRoomLongPress() {
+    let timer = null, sx = 0, sy = 0;
+    const find = (el) => { const it = el && el.closest ? el.closest('.chat-room-item') : null; return it ? it.dataset.roomId : null; };
+    document.addEventListener('touchstart', (e) => {
+        const id = find(e.target);
+        if (!id) return;
+        sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+        clearTimeout(timer);
+        timer = setTimeout(() => { timer = null; roomLongPressAt = Date.now(); if (navigator.vibrate) navigator.vibrate(15); openRoomActions(id); }, 500);
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+        if (!timer) return;
+        const t = e.touches[0];
+        if (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10) { clearTimeout(timer); timer = null; }
+    }, { passive: true });
+    document.addEventListener('touchend', () => { clearTimeout(timer); timer = null; });
+    document.addEventListener('contextmenu', (e) => {
+        const id = find(e.target);
+        if (!id) return;
+        e.preventDefault();
+        openRoomActions(id);
+    });
+})();
 
 function toggleCreateRoomModal() {
     const modal = document.getElementById('create-room-modal');
@@ -3515,6 +3623,7 @@ async function requestNotificationPermission(userId) {
         window.__onMessageBound = true;
         messaging.onMessage((payload) => {
           console.log('포그라운드 메시지 수신:', payload);
+          if (payload && payload.data && isRoomMuted(payload.data.roomId)) return;
           const title = payload.notification?.title || payload.data?.title || 'Web Messenger 알림';
           const options = {
             body: payload.notification?.body || payload.data?.body || '새 메시지가 도착했습니다.',

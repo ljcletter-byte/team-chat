@@ -13,7 +13,11 @@
     --bg: #F5F4EF;
     --surface: #FFFFFF;
     --surface-2: #FAFAF7;
-    --chat-bg: #F3F2EC;
+    --chat-bg: #D5E2D8;
+    --chat-meta: #4C5852;
+    --chat-chip: rgba(30, 50, 40, 0.13);
+    --chat-chip-text: #2E3A34;
+    --avatar-radius: 38%;
     --fill: #EFEEE8;
     --fill-hover: #E6E5DE;
 
@@ -54,7 +58,10 @@
         --bg: #111412;
         --surface: #191D1A;
         --surface-2: #1E2320;
-        --chat-bg: #141815;
+        --chat-bg: #0F1311;
+        --chat-meta: #9AA59F;
+        --chat-chip: rgba(255, 255, 255, 0.08);
+        --chat-chip-text: #C3CCC7;
         --fill: #252B27;
         --fill-hover: #2D3430;
         --text: #E7ECE9;
@@ -84,7 +91,10 @@
     --bg: #111412;
     --surface: #191D1A;
     --surface-2: #1E2320;
-    --chat-bg: #141815;
+    --chat-bg: #0F1311;
+    --chat-meta: #9AA59F;
+    --chat-chip: rgba(255, 255, 255, 0.08);
+    --chat-chip-text: #C3CCC7;
     --fill: #252B27;
     --fill-hover: #2D3430;
     --text: #E7ECE9;
@@ -216,7 +226,7 @@ input::placeholder { color: var(--text-muted); }
 .avatar {
     width: 2.75rem;
     height: 2.75rem;
-    border-radius: 50%;
+    border-radius: var(--avatar-radius);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -846,3 +856,39 @@ button.msg-unread:hover { text-decoration: underline; }
 .sched-item.past { opacity: .55; }
 .sched-item.past .sched-dday { color: var(--text-muted); font-weight: 600; }
 .room-event { color: var(--accent-text); font-weight: 700; }
+
+/* ---------- 카톡식 대화 화면 (2026-12-08) ---------- */
+.date-divider span, .msg-system span { background: var(--chat-chip); color: var(--chat-chip-text); }
+.msg-time { color: var(--chat-meta); }
+.msg-name { color: var(--chat-chip-text); }
+.typing-bar { color: var(--chat-meta); }
+.msg-row.other .bubble { border: none; }
+.msg-row.other .msg-image { border-color: transparent; }
+.bubble { border-radius: 16px; }
+.bubble.tail { position: relative; }
+.msg-row.other:not(.cont) .bubble.tail { border-top-left-radius: 4px; }
+.msg-row.me:not(.cont) .bubble.tail { border-top-right-radius: 4px; }
+.msg-row:not(.cont) .bubble.tail::before { content: ''; position: absolute; top: 0; width: 8px; height: 11px; }
+.msg-row.other:not(.cont) .bubble.tail::before { left: -6px; background: var(--bubble-other); clip-path: polygon(100% 0, 0 0, 100% 100%); }
+.msg-row.me:not(.cont) .bubble.tail::before { right: -6px; background: var(--bubble-me); clip-path: polygon(0 0, 100% 0, 0 100%); }
+.msg-row.other .msg-col { margin-left: .125rem; }
+.msg-row.me .msg-col { margin-right: .375rem; }
+
+/* ＋ 메뉴 / 입력칸 안 스티커 버튼 / 방 메뉴 */
+#plus-btn { transition: transform .2s; color: var(--text-sub); }
+#plus-btn.active { transform: rotate(45deg); color: var(--accent); }
+#plus-btn.busy { opacity: .4; pointer-events: none; }
+.plus-panel { display: grid; grid-template-columns: repeat(4, 1fr); gap: .75rem .25rem; padding: 1rem .5rem .75rem; background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0; }
+.plus-panel.hidden { display: none; }
+.plus-item { display: flex; flex-direction: column; align-items: center; gap: .375rem; font-size: .8125rem; color: var(--text-sub); cursor: pointer; background: none; min-height: 4.5rem; }
+.plus-ic { width: 3.25rem; height: 3.25rem; border-radius: 40%; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; font-size: 1.25rem; }
+.plus-item:active .plus-ic { transform: scale(.94); }
+.input-wrap { flex: 1; min-width: 0; position: relative; display: flex; }
+.input-wrap #chat-input-text { padding-right: 2.75rem; }
+.input-wrap #sticker-btn { position: absolute; right: 0; top: 0; color: var(--text-muted); }
+.input-wrap #sticker-btn.active { color: var(--accent); }
+.room-more { width: 2rem; height: 2.5rem; color: var(--text-muted); opacity: 0; font-size: .875rem; flex-shrink: 0; }
+.chat-room-item:hover .room-more { opacity: 1; }
+@media (hover: none) { .room-more { display: none; } }
+.badge.muted { background: var(--text-muted); }
+.room-icons .fa-thumbtack { color: var(--accent); }

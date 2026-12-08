@@ -222,12 +222,24 @@
 
                     <div id="sticker-panel" class="sticker-panel hidden"></div>
 
+                    <div id="plus-panel" class="plus-panel hidden" role="menu">
+                        <label for="chat-image-input" class="plus-item" onclick="closePlusPanel()"><span class="plus-ic"><i class="fa-regular fa-images"></i></span>앨범</label>
+                        <label for="chat-camera-input" class="plus-item" onclick="closePlusPanel()"><span class="plus-ic"><i class="fa-solid fa-camera"></i></span>카메라</label>
+                        <button class="plus-item" id="send-location-btn" onclick="closePlusPanel(); sendLocationMessage()"><span class="plus-ic"><i class="fa-solid fa-location-dot"></i></span>위치</button>
+                        <button class="plus-item" onclick="closePlusPanel(); openPollCreator()"><span class="plus-ic"><i class="fa-solid fa-square-poll-horizontal"></i></span>투표</button>
+                        <button class="plus-item" onclick="closePlusPanel(); toggleScheduleModal()"><span class="plus-ic"><i class="fa-regular fa-calendar"></i></span>일정</button>
+                        <button class="plus-item" onclick="closePlusPanel(); openNoticeEditor()"><span class="plus-ic"><i class="fa-solid fa-bullhorn"></i></span>공지</button>
+                        <button class="plus-item" onclick="closePlusPanel(); openGallery()"><span class="plus-ic"><i class="fa-regular fa-image"></i></span>사진 모음</button>
+                    </div>
+
                     <div class="chat-input-area">
-                        <label for="chat-image-input" class="icon-btn attach-btn" aria-label="사진 보내기" title="사진 보내기"><i class="fa-regular fa-image"></i></label>
+                        <button class="icon-btn" id="plus-btn" onclick="togglePlusPanel()" aria-label="더 보내기 (사진·위치·투표·일정·공지)" title="더 보내기"><i class="fa-solid fa-plus"></i></button>
                         <input type="file" id="chat-image-input" accept="image/*" multiple style="display:none;" onchange="sendImageMessage(this)">
-                        <button class="icon-btn" id="send-location-btn" onclick="sendLocationMessage()" aria-label="위치 보내기" title="위치 보내기"><i class="fa-solid fa-location-dot"></i></button>
-                        <button class="icon-btn" id="sticker-btn" onclick="toggleStickerPanel()" aria-label="스티커" title="스티커"><i class="fa-regular fa-face-smile"></i></button>
-                        <input type="text" id="chat-input-text" placeholder="메시지 입력" enterkeyhint="send" autocomplete="off" onkeypress="if(event.key === 'Enter') sendTextMessage()">
+                        <input type="file" id="chat-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="sendImageMessage(this)">
+                        <div class="input-wrap">
+                            <input type="text" id="chat-input-text" placeholder="메시지 입력" enterkeyhint="send" autocomplete="off" onkeypress="if(event.key === 'Enter') sendTextMessage()" onfocus="closeStickerPanel()">
+                            <button class="icon-btn" id="sticker-btn" onclick="toggleStickerPanel()" aria-label="스티커" title="스티커"><i class="fa-regular fa-face-smile"></i></button>
+                        </div>
                         <button class="chat-input-btn" onclick="sendTextMessage()" aria-label="보내기" title="보내기"><i class="fa-solid fa-arrow-up"></i></button>
                     </div>
                 </div>

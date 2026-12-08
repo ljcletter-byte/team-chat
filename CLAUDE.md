@@ -40,6 +40,14 @@
   - 메시지: .msg-row(me|other, 같은 분에 연달아 보내면 cont) > .msg-col > .msg-name / .msg-line(.bubble + .msg-meta). 이름·사진은 묶음의 처음에만,
     시간은 끝에만 보입니다. 답장·복사·삭제는 메시지를 길게 누르기(휴대폰)·오른쪽 클릭·⋯(컴퓨터 마우스 올리면)로 여는 시트(openMessageActions, renderedMessages).
   - 글꼴은 Pretendard(jsDelivr CDN), 아이콘은 Font Awesome 6.4(cdnjs). 둘 다 못 불러와도 기본 글꼴로 동작합니다.
+- 카톡식 개편(2026-12-08, 사용자 선택: 색은 초록 유지·배치만 카톡식, 범위 A 전체 + 생일·배경 사진):
+  - 대화방 배경 --chat-bg(연한 초록 회색), 날짜·시스템 칩 --chat-chip, 시간 --chat-meta. 글·파일 말풍선(.bubble.tail)은 묶음 첫 말풍선에 꼬리(::before).
+    프로필·방 사진은 둥근 네모(--avatar-radius 38%).
+  - 입력창: ＋(#plus-btn) → #plus-panel(앨범·카메라(#chat-camera-input, capture)·위치(#send-location-btn)·투표·일정·공지·사진 모음),
+    😊(#sticker-btn)는 입력칸(.input-wrap) 안 오른쪽. ＋와 스티커 창은 하나만 열림(togglePlusPanel/closePlusPanel, closeStickerPanel이 둘 다 닫음).
+  - 방 목록: renderRoomList()가 roomListCache로 그림(loadChatRooms 듣기는 데이터만 모음). 방을 길게 누르기·오른쪽 클릭·⋮ → #room-action-sheet
+    (맨 위에 고정 togglePinRoom, 알림 끄기, 나가기 leaveChatRoom(방, 이름)). 길게 누른 직후 클릭은 무시(roomLongPressAt).
+  - 알림 끄기: 기기에만 저장 localStorage 'wm.muted'(방 ID 배열, isRoomMuted). 끈 방은 소리·알림 없음, 목록에 🔕·회색 숫자.
 - 위치 보내기(2026-12-02): 입력칸 옆 📍(#send-location-btn) → 확인 → navigator.geolocation 한 번 → 메시지 저장(sendLocationMessage).
   표시는 renderLocationBubble: 작은 지도(OpenStreetMap 지도 조각 tile.openstreetmap.org, 확대 16, 2x2 이내, 출처 표시) + 카카오맵·구글 지도 링크.
   위도·경도는 validLatLng로 숫자·범위를 확인하고 아니면 "위치를 표시할 수 없습니다". 실시간 위치 공유는 없음(웹 앱은 화면이 꺼지면 위치 갱신 불가).
@@ -204,3 +212,4 @@
 - 2026-12-05 투표: 만들기(선택지 2~6개), 카드에 막대·인원·이름, 한 사람 한 표(바꾸기·취소), 만든 사람 마감, 규칙 추가. 시험 320개.
 - 2026-12-05 사진 모아보기(⋯ 메뉴, 격자), 크게 보기에서 이전·다음·밀어 넘기기·저장. 시험 328개.
 - 2026-12-05 기념일: 일정 "매년 반복", D-day 표시·가까운 순 정렬, 대화방 위 다가오는 일정 배너, 오늘 일정 꽃가루(하루 한 번)·방 목록 표시. 시험 339개.
+- 2026-12-08 카톡식 개편 1: 말풍선 꼬리·대화 배경, 둥근 네모 사진, 입력창 ＋ 메뉴(카메라 추가)·입력칸 안 스티커, 방 길게 누르기(고정·알림 끄기·나가기). 시험 353개.

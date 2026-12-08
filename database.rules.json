@@ -24,6 +24,9 @@
         },
         "status": {
           ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.isString() && newData.val().length <= 60))"
+        },
+        "birthday": {
+          ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.isString() && newData.val().matches(/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/)))"
         }
       }
     },
@@ -89,6 +92,12 @@
       "$h": {
         ".read": true,
         ".write": "(auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))) || (auth != null && newData.child('v').isNumber() && ((!data.exists() && newData.child('v').val() >= 1) || (data.exists() && newData.child('v').val() > data.child('v').val())) && root.child('resets').child(newData.child('code').val()).child('h').val() === $h && root.child('resets').child(newData.child('code').val()).child('used').val() === false && root.child('resets').child(newData.child('code').val()).child('createdAt').val() > now - 86400000 && newData.parent().parent().child('resets').child(newData.child('code').val()).child('usedBy').val() === auth.uid)"
+      }
+    },
+    "profileCovers": {
+      ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid",
+      "$userId": {
+        ".write": "(auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))) || (auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length < 250000)))"
       }
     }
   }

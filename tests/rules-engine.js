@@ -2,7 +2,7 @@
 // Google의 공식 에뮬레이터가 아니므로, 실제 콘솔 동작과 세부가 다를 수 있습니다.
 // - 읽기/쓰기: 맨 위에서 그 위치까지 내려가는 길에 있는 ".read"/".write" 중 하나라도 참이면 허용
 // - 여러 곳을 한 번에 쓰는 update는 모든 변경을 합친 결과(newData)로 각 위치를 따로 검사
-// - 규칙 안의 $변수, auth, root, data, newData, now, .contains/.beginsWith/.endsWith 지원
+// - 규칙 안의 $변수, auth, root, data, newData, now, .contains/.beginsWith/.endsWith/.matches 지원
 (function (global) {
   'use strict';
   const clone = (v) => (v === undefined ? null : JSON.parse(JSON.stringify(v)));
@@ -42,6 +42,10 @@
   RuleSnap.prototype.isNumber = function () { return typeof getAt(this._r, this._p) === 'number'; };
   RuleSnap.prototype.isBoolean = function () { return typeof getAt(this._r, this._p) === 'boolean'; };
 
+  // 규칙의 문자열.matches(/정규식/) 흉내
+  if (!String.prototype.__rulesMatches) {
+    Object.defineProperty(String.prototype, '__rulesMatches', { value: function (re) { return re instanceof RegExp && re.test(String(this)); } });
+  }
   const cache = new Map();
   function compile(expr, varNames) {
     const key = expr + '|' + varNames.join(',');
@@ -51,7 +55,8 @@
     else {
       const src = String(expr)
         .replace(/\.contains\(/g, '.includes(')
-        .replace(/\.beginsWith\(/g, '.startsWith(');
+        .replace(/\.beginsWith\(/g, '.startsWith(')
+        .replace(/\.matches\(/g, '.__rulesMatches(');
       fn = new Function('auth', 'root', 'data', 'newData', 'now', ...varNames, '"use strict"; return (' + src + ');');
     }
     cache.set(key, fn);

@@ -48,6 +48,11 @@
   - 방 목록: renderRoomList()가 roomListCache로 그림(loadChatRooms 듣기는 데이터만 모음). 방을 길게 누르기·오른쪽 클릭·⋮ → #room-action-sheet
     (맨 위에 고정 togglePinRoom, 알림 끄기, 나가기 leaveChatRoom(방, 이름)). 길게 누른 직후 클릭은 무시(roomLongPressAt).
   - 알림 끄기: 기기에만 저장 localStorage 'wm.muted'(방 ID 배열, isRoomMuted). 끈 방은 소리·알림 없음, 목록에 🔕·회색 숫자.
+  - 가족 탭: 맨 위 내 프로필(.me-row, 누르면 내 카드), "🎂 생일인 가족"(오늘~7일, .bday-item, 오늘이면 "축하하기"), 상태 없으면 빈칸(아이디 안 보임).
+  - 생일: users/{아이디}/birthday = 'MM-DD'(태어난 해 저장 안 함, validBirthday·birthdayInfo). 프로필 편집에서 월·일 고르기, 카드에 "🎂 n월 n일".
+    대화방 배너(renderEventBanner)에 방 사람 생일도 함께(memberBirthdayEvents), 오늘이면 꽃가루.
+  - 프로필 배경 사진: profileCovers/{아이디} = 세로 600x800 JPEG(25만 글자 미만, makeCoverPhoto). users와 따로 두어 목록을 받을 때 같이 받지 않음.
+    프로필 카드를 열 때만 읽음(getCover, coverCache). 강퇴 때 함께 지움.
 - 위치 보내기(2026-12-02): 입력칸 옆 📍(#send-location-btn) → 확인 → navigator.geolocation 한 번 → 메시지 저장(sendLocationMessage).
   표시는 renderLocationBubble: 작은 지도(OpenStreetMap 지도 조각 tile.openstreetmap.org, 확대 16, 2x2 이내, 출처 표시) + 카카오맵·구글 지도 링크.
   위도·경도는 validLatLng로 숫자·범위를 확인하고 아니면 "위치를 표시할 수 없습니다". 실시간 위치 공유는 없음(웹 앱은 화면이 꺼지면 위치 갱신 불가).
@@ -118,6 +123,8 @@
   invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
   관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
   프로필(2026-12-05 추가): users/{아이디}/photo·status는 본인만, photo는 data:image/jpeg;base64,로 시작·15만 글자 미만, status는 60자 이하.
+  생일·배경(2026-12-08 추가): users/{아이디}/birthday는 본인만, 'MM-DD' 형식만(.matches 정규식). profileCovers는 회원 읽기,
+  profileCovers/{아이디}는 본인(또는 관리자)만, JPEG·25만 글자 미만. 시험 규칙 검사기도 .matches를 흉내 냄.
   투표(2026-12-05 추가): messages/{방}/{메시지}/votes/{아이디}는 그 방 사람이 자기 아이디로만, type 'poll'이고 마감 전인 메시지에, 0~5 숫자만.
   공감(2026-12-04 추가): messages/{방}/{메시지}/reactions/{아이디}는 그 방 사람이 자기 아이디로만, 정해진 5가지 값만(있는 메시지에만).
   재설정(2026-12-04 추가): resets는 관리자만 만들고 목록은 관리자만, 코드 하나는 누구나 읽기. 아직 연결 안 된 새 정식 계정이 "그 아이디용·미사용·24시간 안"
@@ -129,7 +136,8 @@
 ## 데이터 (Realtime Database)
 
 - users/{아이디}: id, name, role, groupId, createdAt, fcmToken(푸시 토큰), authUid(정식 계정 uid), inviteCode(2026-11-25 이후 가입자),
-  photo(프로필 사진, 선택), status(상태 메시지, 선택).
+  photo(프로필 사진, 선택), status(상태 메시지, 선택), birthday('MM-DD', 선택).
+- profileCovers/{아이디}: 프로필 배경 사진(JPEG data URL, 선택).
   password(예전 SHA-256 값)는 3단계에서 정리 중 — 로그인 때·관리자 버튼으로 지워짐.
 - authUsers/{uid}: 아이디 (정식 계정 → 아이디 연결, 보안 규칙에서 쓰기 위함)
   pushToken도 있을 수 있으나 그것을 쓰는 requestPushNotificationPermission은 어디에서도 부르지 않습니다.
@@ -213,3 +221,4 @@
 - 2026-12-05 사진 모아보기(⋯ 메뉴, 격자), 크게 보기에서 이전·다음·밀어 넘기기·저장. 시험 328개.
 - 2026-12-05 기념일: 일정 "매년 반복", D-day 표시·가까운 순 정렬, 대화방 위 다가오는 일정 배너, 오늘 일정 꽃가루(하루 한 번)·방 목록 표시. 시험 339개.
 - 2026-12-08 카톡식 개편 1: 말풍선 꼬리·대화 배경, 둥근 네모 사진, 입력창 ＋ 메뉴(카메라 추가)·입력칸 안 스티커, 방 길게 누르기(고정·알림 끄기·나가기). 시험 353개.
+- 2026-12-08 카톡식 개편 2: 가족 탭 맨 위 내 프로필·생일인 가족, 프로필 생일·배경 사진(규칙 추가, 사용자 재게시 필요), 대화방 배너에 생일. 시험 375개.

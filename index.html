@@ -375,6 +375,18 @@
             </div>
             <input type="text" id="profile-status-input" class="field" maxlength="60" placeholder="상태 메시지 (예: 오늘은 등산 중 ⛰️)">
             <p class="field-hint" style="text-align:left">가족 목록과 1:1 대화방 위쪽에 보여요. 60자까지.</p>
+            <div class="pick-label" style="text-align:left">생일 <span class="muted">(선택 · 태어난 해는 저장하지 않아요)</span></div>
+            <div class="row bday-row">
+                <select id="profile-bday-month" class="field" aria-label="생일 월"></select>
+                <select id="profile-bday-day" class="field" aria-label="생일 일"></select>
+            </div>
+            <div class="pick-label" style="text-align:left">배경 사진 <span class="muted">(선택)</span></div>
+            <div id="profile-cover-preview" class="cover-preview"><span>배경 사진 없음</span></div>
+            <div class="profile-photo-actions">
+                <label for="profile-cover-input" class="btn btn-soft btn-sm"><i class="fa-regular fa-image"></i> 배경 고르기</label>
+                <input type="file" id="profile-cover-input" accept="image/*" style="display:none;" onchange="onCoverPicked(this)">
+                <button id="profile-cover-remove" class="btn btn-secondary btn-sm" onclick="removeCover()">배경 지우기</button>
+            </div>
             <div class="modal-actions">
                 <button class="btn btn-secondary" onclick="closeProfileEditor()">취소</button>
                 <button class="btn btn-primary" onclick="saveProfile()">저장</button>
@@ -388,6 +400,7 @@
             <div id="profile-view-avatar-holder" class="profile-card-avatar"></div>
             <h3 id="profile-view-name" class="modal-title"></h3>
             <div id="profile-view-id" class="me-id"></div>
+            <p id="profile-view-bday" class="profile-card-bday"></p>
             <p id="profile-view-status" class="profile-card-status"></p>
             <div class="modal-actions">
                 <button class="btn btn-secondary" onclick="closeProfileView()">닫기</button>

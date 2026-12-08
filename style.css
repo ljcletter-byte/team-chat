@@ -892,3 +892,21 @@ button.msg-unread:hover { text-decoration: underline; }
 @media (hover: none) { .room-more { display: none; } }
 .badge.muted { background: var(--text-muted); }
 .room-icons .fa-thumbtack { color: var(--accent); }
+
+/* 가족 탭: 내 프로필·생일 / 프로필 배경·생일 */
+.me-row { display: flex; align-items: center; gap: .875rem; padding: .875rem 1rem .875rem 1.25rem; cursor: pointer; border-bottom: 1px solid var(--border); margin-bottom: .25rem; }
+.me-row .person-name { font-size: 1.0625rem; }
+.bday-item { display: flex; align-items: center; gap: .75rem; padding: .625rem 1rem .625rem 1.25rem; }
+.bday-when { color: var(--accent-text); }
+.bday-when.today { color: var(--danger); }
+.person-status:empty { display: none; }
+.modal-card .profile-card-bday { margin: .375rem 0 0; font-size: .9375rem; color: var(--text-sub); }
+.bday-row { display: flex; gap: .5rem; }
+.bday-row select { flex: 1; height: 2.75rem; }
+.cover-preview { height: 7rem; border-radius: 12px; background: var(--fill) center / cover no-repeat; display: flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: .8125rem; margin-bottom: .5rem; }
+.cover-preview.has-cover span { display: none; }
+.profile-card { position: relative; overflow: hidden; }
+.profile-card.has-cover { padding-top: 8.5rem; }
+.profile-card.has-cover::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 11rem; background: var(--cover) center / cover no-repeat; }
+.profile-card.has-cover > * { position: relative; }
+.profile-card.has-cover .profile-card-avatar .avatar { box-shadow: 0 0 0 4px var(--surface); }

@@ -317,6 +317,7 @@ function startUsersListener() {
         }
         updateAvatarsInDom();
         updateSettingsPanel();
+        if (currentRoomId && currentRoomData) renderEventBanner(currentRoomData.schedules);
     });
 }
 
@@ -358,7 +359,7 @@ function updateAvatarsInDom() {
     });
     document.querySelectorAll('.person-status[data-uid]').forEach((el) => {
         const st = getUserStatus(el.dataset.uid);
-        el.innerText = st || ('@' + el.dataset.uid);
+        el.innerText = st;
         el.classList.toggle('has-status', !!st);
     });
 }
@@ -378,16 +379,103 @@ async function makeProfilePhoto(file) {
     return canvas.toDataURL('image/jpeg', 0.85);
 }
 
+// 🎂 생일(users/{아이디}/birthday = 'MM-DD', 태어난 해는 저장하지 않음)
+const BIRTHDAY_RE = /^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+function validBirthday(v) { return typeof v === 'string' && BIRTHDAY_RE.test(v); }
+function formatBirthday(v) { return validBirthday(v) ? `${+v.slice(0, 2)}월 ${+v.slice(3)}일` : ''; }
+function birthdayInfo(v, now) {
+    if (!validBirthday(v)) return null;
+    return scheduleInfo({ date: `2000-${v}`, yearly: true }, now);
+}
+
+// 🖼️ 프로필 배경 사진(profileCovers/{아이디} = 세로 600x800 JPEG). 사람 목록과 함께 받지 않고, 프로필 카드를 열 때만 읽습니다.
+const COVER_W = 600, COVER_H = 800, COVER_MAX = 250000;
+const coverCache = {};
+function validCover(v) { return typeof v === 'string' && v.startsWith('data:image/jpeg;base64,') && v.length < COVER_MAX; }
+async function getCover(uid, fresh) {
+    if (!fresh && uid in coverCache) return coverCache[uid];
+    try {
+        const v = (await database.ref(`profileCovers/${uid}`).once('value')).val();
+        coverCache[uid] = validCover(v) ? v : '';
+    } catch (e) {
+        coverCache[uid] = '';
+    }
+    return coverCache[uid];
+}
+async function makeCoverPhoto(file) {
+    const img = await loadImageElement(await readFileAsDataURL(file));
+    const want = COVER_W / COVER_H;
+    let sw = img.naturalWidth, sh = img.naturalHeight;
+    if (sw / sh > want) sw = sh * want; else sh = sw / want;
+    const canvas = document.createElement('canvas');
+    canvas.width = COVER_W; canvas.height = COVER_H;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, COVER_W, COVER_H);
+    ctx.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, COVER_W, COVER_H);
+    let out = canvas.toDataURL('image/jpeg', 0.78);
+    if (out.length >= COVER_MAX) out = canvas.toDataURL('image/jpeg', 0.55);
+    return out;
+}
+let pendingCover; // undefined = 그대로, null = 지우기, 문자열 = 새 배경
+
+function fillBirthdaySelects(value) {
+    const m = document.getElementById('profile-bday-month'), dd = document.getElementById('profile-bday-day');
+    if (!m || !dd) return;
+    if (!m.options.length) {
+        m.innerHTML = '<option value="">월</option>' + Array.from({ length: 12 }, (_, i) => `<option value="${String(i + 1).padStart(2, '0')}">${i + 1}월</option>`).join('');
+        dd.innerHTML = '<option value="">일</option>' + Array.from({ length: 31 }, (_, i) => `<option value="${String(i + 1).padStart(2, '0')}">${i + 1}일</option>`).join('');
+    }
+    m.value = validBirthday(value) ? value.slice(0, 2) : '';
+    dd.value = validBirthday(value) ? value.slice(3) : '';
+}
+function readBirthdaySelects() {
+    const m = document.getElementById('profile-bday-month')?.value || '', dd = document.getElementById('profile-bday-day')?.value || '';
+    if (!m && !dd) return null;
+    const v = `${m}-${dd}`;
+    if (!validBirthday(v)) return undefined; // 하나만 고름
+    const last = new Date(2000, +m, 0).getDate();
+    return +dd <= last ? v : undefined;
+}
+
+async function onCoverPicked(input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) { input.value = ''; return alert('사진 파일을 골라 주세요.'); }
+    try {
+        pendingCover = await makeCoverPhoto(file);
+        renderCoverPreview();
+    } catch (e) {
+        console.error('배경 사진 읽기 실패:', e);
+        alert('이 사진은 쓸 수 없습니다. 다른 사진을 골라 주세요.');
+    }
+    input.value = '';
+}
+function removeCover() { pendingCover = null; renderCoverPreview(); }
+function renderCoverPreview() {
+    const box = document.getElementById('profile-cover-preview');
+    if (!box || !currentUser) return;
+    const src = pendingCover === undefined ? (coverCache[currentUser.id] || '') : (pendingCover || '');
+    box.style.backgroundImage = src ? `url("${src}")` : '';
+    box.classList.toggle('has-cover', !!src);
+    const rm = document.getElementById('profile-cover-remove');
+    if (rm) rm.style.display = src ? 'inline-flex' : 'none';
+}
+
 let pendingProfilePhoto; // undefined = 그대로, null = 지우기, 문자열 = 새 사진
 
 function openProfileEditor() {
     if (!currentUser) return;
     pendingProfilePhoto = undefined;
+    pendingCover = undefined;
     const modal = document.getElementById('profile-modal');
     if (!modal) return;
     document.getElementById('profile-status-input').value = getUserStatus(currentUser.id) || currentUser.status || '';
+    fillBirthdaySelects((usersCache[currentUser.id] || {}).birthday);
     renderProfilePreview();
+    renderCoverPreview();
     modal.style.display = 'flex';
+    getCover(currentUser.id, true).then(() => { if (pendingCover === undefined) renderCoverPreview(); });
 }
 
 function closeProfileEditor() {
@@ -429,14 +517,21 @@ function removeProfilePhoto() {
 async function saveProfile() {
     if (!currentUser) return;
     const status = (document.getElementById('profile-status-input')?.value || '').trim().slice(0, STATUS_MAX);
-    const updates = { status: status || null };
+    const birthday = readBirthdaySelects();
+    if (birthday === undefined) return alert('생일은 월과 일을 모두 골라 주세요. (없는 날짜는 고를 수 없어요)');
+    const updates = { status: status || null, birthday: birthday || null };
     if (pendingProfilePhoto !== undefined) updates.photo = pendingProfilePhoto || null;
     try {
         await database.ref(`users/${currentUser.id}`).update(updates);
+        if (pendingCover !== undefined) {
+            await database.ref(`profileCovers/${currentUser.id}`).set(pendingCover || null);
+            coverCache[currentUser.id] = pendingCover || '';
+        }
         currentUser.status = status;
         if (pendingProfilePhoto !== undefined) currentUser.photo = pendingProfilePhoto || null;
         const mine = usersCache[currentUser.id] || (usersCache[currentUser.id] = {});
         if (status) mine.status = status; else delete mine.status;
+        if (birthday) mine.birthday = birthday; else delete mine.birthday;
         if (pendingProfilePhoto !== undefined) { if (pendingProfilePhoto) mine.photo = pendingProfilePhoto; else delete mine.photo; }
         updateAvatarsInDom();
         updateSettingsPanel();
@@ -468,7 +563,21 @@ function openProfileView(uid) {
     chatBtn.onclick = () => { closeProfileView(); startDirectChat(uid, name); };
     const editBtn = document.getElementById('profile-view-edit');
     if (editBtn) editBtn.style.display = isMe ? 'inline-flex' : 'none';
+    const bd = document.getElementById('profile-view-bday');
+    if (bd) {
+        const info = birthdayInfo(u.birthday);
+        bd.innerText = info ? `🎂 ${formatBirthday(u.birthday)}${info.days === 0 ? ' · 오늘 생일이에요!' : (info.days <= 7 ? ` · ${info.label}` : '')}` : '';
+        bd.style.display = info ? 'block' : 'none';
+    }
+    const card = modal.querySelector('.profile-card');
+    const showCover = (src) => {
+        if (!card) return;
+        card.style.setProperty('--cover', src ? `url("${src}")` : 'none');
+        card.classList.toggle('has-cover', !!src);
+    };
+    showCover(coverCache[uid] || '');
     modal.style.display = 'flex';
+    getCover(uid).then((src) => { if (modal.style.display === 'flex' && document.getElementById('profile-view-name').innerText === name) showCover(src); });
 }
 
 function closeProfileView() {
@@ -1058,8 +1167,42 @@ function loadFriendsList() {
         }
         people.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko'));
 
+        // 맨 위: 내 프로필
+        if (currentUser) {
+            const meRow = document.createElement('div');
+            meRow.className = 'me-row';
+            meRow.setAttribute('role', 'button');
+            meRow.setAttribute('aria-label', '내 프로필 보기');
+            meRow.onclick = () => openProfileView(currentUser.id);
+            const myStatus = getUserStatus(currentUser.id) || currentUser.status || '';
+            meRow.innerHTML = `${avatarHtml(currentUser.id, currentUser.name, 'avatar-lg', false)}
+                <div class="person-body"><div class="person-name">${escapeHtml(currentUser.name || '')}</div>
+                <div class="person-id person-status ${myStatus ? 'has-status' : ''}" data-uid="${escapeHtml(currentUser.id)}">${escapeHtml(myStatus)}</div></div>`;
+            listEl.appendChild(meRow);
+        }
+
+        // 생일인 사람(오늘~7일 안)
+        const bdays = people.map(u => ({ u, info: birthdayInfo(u.birthday) })).filter(x => x.info && x.info.days <= 7).sort((a, b) => a.info.days - b.info.days);
+        if (bdays.length) {
+            const label = document.createElement('div');
+            label.className = 'section-label';
+            label.innerText = '🎂 생일인 가족';
+            listEl.appendChild(label);
+            bdays.forEach(({ u, info }) => {
+                const row = document.createElement('div');
+                row.className = 'bday-item';
+                row.innerHTML = `${avatarHtml(u.id, u.name, '', true)}
+                    <div class="person-body" onclick="openProfileView(${jsArg(u.id)})" role="button">
+                        <div class="person-name">${escapeHtml(u.name || '')}</div>
+                        <div class="person-id">${escapeHtml(formatBirthday(u.birthday))} · <b class="bday-when ${info.days === 0 ? 'today' : ''}">${escapeHtml(info.label)}</b></div>
+                    </div>
+                    <button class="btn btn-soft btn-sm" onclick="startDirectChat(${jsArg(u.id)}, ${jsArg(u.name)})">${info.days === 0 ? '🎉 축하하기' : '<i class="fa-regular fa-comment"></i> 대화'}</button>`;
+                listEl.appendChild(row);
+            });
+        }
+
         if (people.length === 0) {
-            listEl.innerHTML = `<div class="empty"><i class="fa-solid fa-user-group"></i><strong>아직 함께하는 분이 없어요</strong><span>관리자에게 초대 링크를 받아 함께할 분을 초대해 보세요.</span></div>`;
+            listEl.insertAdjacentHTML('beforeend', `<div class="empty"><i class="fa-solid fa-user-group"></i><strong>아직 함께하는 분이 없어요</strong><span>관리자에게 초대 링크를 받아 함께할 분을 초대해 보세요.</span></div>`);
             return;
         }
 
@@ -1072,7 +1215,7 @@ function loadFriendsList() {
                 ${avatarHtml(user.id, user.name, '', true)}
                 <div class="person-body" onclick="openProfileView(${jsArg(user.id)})" role="button">
                     <div class="person-name">${escapeHtml(user.name || '')}${isTargetAdmin ? ' <i class="fa-solid fa-crown" style="color:#D69E2E;font-size:.75rem" title="관리자"></i>' : ''}</div>
-                    <div class="person-id person-status ${st ? 'has-status' : ''}" data-uid="${escapeHtml(user.id)}">${escapeHtml(st || '@' + user.id)}</div>
+                    <div class="person-id person-status ${st ? 'has-status' : ''}" data-uid="${escapeHtml(user.id)}">${escapeHtml(st)}</div>
                 </div>
                 <button class="btn btn-soft btn-sm" onclick="startDirectChat(${jsArg(user.id)}, ${jsArg(user.name)})"><i class="fa-regular fa-comment"></i> 대화</button>
             `;
@@ -2995,10 +3138,20 @@ function eventIcon(title) {
 }
 
 // 대화방 위 다가오는 일정 배너(오늘~7일 안)
+function memberBirthdayEvents() {
+    const out = [];
+    Object.keys(currentRoomMembers || {}).forEach((uid) => {
+        const u = usersCache[uid];
+        if (!u || !validBirthday(u.birthday)) return;
+        const info = birthdayInfo(u.birthday);
+        if (info && info.days <= 7) out.push({ id: 'bday-' + uid, s: { title: `${u.name || uid}님 생일` }, info });
+    });
+    return out;
+}
 function renderEventBanner(schedules) {
     const el = document.getElementById('event-banner');
     if (!el) return;
-    const ev = upcomingEvents(schedules, 7);
+    const ev = upcomingEvents(schedules, 7).concat(memberBirthdayEvents()).sort((a, b) => a.info.days - b.info.days);
     if (!ev.length) { el.classList.add('hidden'); return; }
     const first = ev[0];
     const title = String(first.s.title || '').slice(0, 100);
@@ -3357,7 +3510,7 @@ async function adminKickUser(targetUserId, targetUserName) {
     try {
         const snap = await database.ref(`users/${targetUserId}/authUid`).once('value');
         const authUid = snap.val();
-        const updates = { [`users/${targetUserId}`]: null };
+        const updates = { [`users/${targetUserId}`]: null, [`profileCovers/${targetUserId}`]: null };
         if (typeof authUid === 'string' && isSafeKey(authUid)) updates[`authUsers/${authUid}`] = null;
         await database.ref().update(updates);
         alert(`[${targetUserName}] 계정이 삭제되었습니다.`);

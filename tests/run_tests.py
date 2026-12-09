@@ -984,7 +984,7 @@ def main():
         big = [m for m in imgs if m["imageUrl"].startswith("data:image/jpeg")]
         dims = page.evaluate("""(src) => new Promise(r => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.src = src; })""", big[0]["imageUrl"]) if big else None
         check("큰 사진은 자동으로 줄여서(긴 변 1600px) 보냄", bool(big) and dims == [1600, 1067] and len(big[0]["imageUrl"]) < 2.8 * 1024 * 1024, str(dims))
-        check("사진이 화면에 보임", page.locator("#msg-box img.msg-image").count() >= 2)
+        check("사진이 화면에 보임(한 번에 보낸 2장은 한 묶음)", page.locator("#msg-box .msg-album .album-tile img").count() == 2)
         page.set_input_files("#chat-image-input", [make_png(page, f"p{i}.png", 30, 30) for i in range(11)])
         page.wait_for_timeout(2500)
         imgs2 = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "image"]
@@ -1003,7 +1003,7 @@ def main():
         check("없는 검색어는 '찾는 내용이 없어요'", "찾는 내용이 없어요" in page.inner_text("#msg-box") and page.evaluate("window.__pwned") is None)
         page.click("#msg-search-bar button[aria-label='검색 닫기']"); page.wait_for_timeout(200)
         all_rows = page.evaluate("Array.from(document.querySelectorAll('#msg-box .msg-row')).filter(r => r.offsetParent !== null).length")
-        check("검색을 닫으면 모든 메시지가 다시 보임", all_rows >= 16 and page.locator("#msg-box mark").count() == 0, str(all_rows))
+        check("검색을 닫으면 모든 메시지가 다시 보임", all_rows >= 6 and page.locator("#msg-box mark").count() == 0, str(all_rows))
         page.evaluate("openMessageSearch()"); page.fill("#msg-search-input", "장보기")
         page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'장보기 끝!', timestamp: Date.now()})"); page.wait_for_timeout(400)
         check("검색 중 새 메시지가 와도 검색 결과 유지", page.inner_text("#msg-search-count") == "3개")
@@ -1213,20 +1213,32 @@ def main():
         page.dispatch_event("#msg--A0071 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=notice]"); page.wait_for_timeout(200)
         check("길게 누르기 → 공지로 올리기: 내용이 채워진 공지 창", page.is_visible("#notice-modal") and "설날 모임" in page.input_value("#notice-input"))
         page.click("#notice-modal .btn-primary"); page.wait_for_timeout(400)
-        n = page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("notice", {})
-        check("공지 저장(누가 올렸는지 포함)", n.get("text", "").startswith("설날 모임") and n.get("byId") == "tester1")
+        ns = list((page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("notices") or {}).values())
+        n = ns[0] if ns else {}
+        check("공지 저장(누가 올렸는지 포함)", len(ns) == 1 and n.get("text", "").startswith("설날 모임") and n.get("byId") == "tester1")
         check("대화방 위에 공지 배너", page.is_visible("#room-notice") and "설날 모임" in page.inner_text("#room-notice .notice-text") and "가짜엄마" in page.inner_text("#room-notice"))
         check("공지를 올렸다는 안내 메시지", "공지를 올렸습니다" in page.inner_text("#msg-box"))
         page.click("#room-notice .notice-text")
         check("공지를 누르면 펼쳐짐", "expanded" in (page.get_attribute("#room-notice", "class") or ""))
-        page.evaluate("database.ref('rooms/-Room0001/notice').set({text: '<img src=x onerror=window.__pwned=1> 바뀐 공지', byId: 'tester2', byName: '가짜아빠', at: Date.now()})")
+        page.evaluate("database.ref('rooms/-Room0001/notices/-N9').set({text: '<img src=x onerror=window.__pwned=1> 새 공지', byId: 'tester2', byName: '가짜아빠', at: Date.now()})")
         page.wait_for_timeout(300)
-        check("다른 사람이 공지를 바꾸면 바로 반영(글자 그대로)", "바뀐 공지" in page.inner_text("#room-notice") and page.evaluate("window.__pwned") is None)
+        check("다른 사람이 공지를 올리면 바로 반영(글자 그대로)", "새 공지" in page.inner_text("#room-notice") and page.evaluate("window.__pwned") is None)
+        check("공지가 2개면 '1/2' 표시", page.is_visible("#room-notice .notice-count") and page.inner_text("#room-notice .notice-count") == "1/2")
+        page.click("#room-notice .notice-count")
+        check("눌러서 다음 공지로", "설날 모임" in page.inner_text("#room-notice .notice-text") and page.inner_text("#room-notice .notice-count") == "2/2")
         page.click("#chat-header-actions button[aria-label='메뉴']"); page.click("#chat-menu .menu-item:has-text('공지 쓰기')")
         page.fill("#notice-input", "직접 쓴 공지"); page.click("#notice-modal .btn-primary"); page.wait_for_timeout(300)
-        check("⋯ 메뉴 → 공지 쓰기", "직접 쓴 공지" in page.inner_text("#room-notice"))
+        check("⋯ 메뉴 → 공지 쓰기(새 공지가 먼저, 3개)", "직접 쓴 공지" in page.inner_text("#room-notice") and page.inner_text("#room-notice .notice-count") == "1/3")
         page.evaluate("window.confirm = () => true"); page.click("#room-notice .notice-close"); page.wait_for_timeout(300)
-        check("✕ 로 공지 내리기", not page.is_visible("#room-notice") and "notice" not in page.evaluate("__fakeDump()")["rooms"]["-Room0001"])
+        left = [x["text"] for x in (page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("notices") or {}).values()]
+        check("✕ 로 보고 있는 공지만 내리기", len(left) == 2 and "직접 쓴 공지" not in left and page.inner_text("#room-notice .notice-count") == "1/2")
+        page.evaluate("database.ref('rooms/-Room0001/notice').set({text: '예전 방식 공지', byId: 'tester2', byName: '가짜아빠', at: 1})"); page.wait_for_timeout(300)
+        check("예전 한 개짜리 공지도 함께 보임", page.inner_text("#room-notice .notice-count") == "1/3")
+        for k in range(9):
+            page.evaluate(f"setRoomNotice('공지 {k}')"); page.wait_for_timeout(150)
+        r = page.evaluate("__fakeDump()")["rooms"]["-Room0001"]
+        check("공지는 10개까지(가장 오래된 것부터 내려감)", len(r.get("notices") or {}) + (1 if r.get("notice") else 0) == 10 and not r.get("notice")
+              and page.inner_text("#room-notice .notice-count") == "1/10" and "공지 8" in page.inner_text("#room-notice .notice-text"))
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
         db, acc = linked_seed()
@@ -1312,7 +1324,7 @@ def main():
         check("저장 버튼(사진 파일로 내려받기)", (save.get_attribute("href") or "").startswith("data:image/") and (save.get_attribute("download") or "").startswith("photo-"))
         page.click("#image-viewer-modal .viewer-top button[aria-label='닫기']")
         page.evaluate("closeGallery()")
-        page.locator("#msg-box img.msg-image").nth(1).click(); page.wait_for_timeout(200)
+        page.locator("#msg-box .album-tile").nth(1).click(); page.wait_for_timeout(200)
         check("대화 중 사진을 눌러도 앞뒤로 넘겨 보기", page.inner_text("#viewer-counter") == "2 / 3")
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
@@ -1533,6 +1545,46 @@ def main():
         page.click("#forward-sheet .forward-list .sheet-btn"); page.wait_for_timeout(400)
         check("잠근 뒤: 전달 됨", any(x.get("forwarded") for x in page.evaluate("__fakeDump()")["messages"]["-Room0002"].values()) and not page.evaluate("window.__fakeStats.denied"))
         check("잠근 뒤: 남의 글은 못 고침", attempt(page, "await database.ref('messages/-Room0001/-A0002').update({text: '바꿈'})") == "PERMISSION_DENIED")
+        ctx.close()
+
+        print("[24] 대화 목록 분류·사진 묶음")
+        db = seed()
+        db["rooms"]["-Room0002"] = {"title": "가짜엄마-가짜아빠", "isDirect": True, "createdBy": "tester1", "createdAt": NOW - 9_000_000,
+                                    "lastMessage": "1:1 글", "lastTimestamp": NOW - 9_000_000, "members": {"tester1": True, "tester2": True},
+                                    "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"}, "membersJoinedAt": {"tester1": NOW - 9_000_000, "tester2": NOW - 9_000_000},
+                                    "readStatus": {"tester1": NOW}}
+        db["messages"]["-Room0002"] = {"-A0001": {"senderId": "tester2", "senderName": "가짜아빠", "text": "1:1 글", "timestamp": NOW - 9_000_000}}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1")
+        rooms = lambda: page.locator("#chat-list .chat-room-item").count()
+        check("분류 단추: 전체·안 읽음·1:1·단체방, 처음엔 전체(2개)", page.locator("#room-filter .chip").count() == 4 and rooms() == 2)
+        page.click("#room-filter .chip[data-filter=unread]"); page.wait_for_timeout(200)
+        check("안 읽음: 안 읽은 방만(숫자 표시)", rooms() == 1 and page.locator("#room-item--Room0001").count() == 1 and page.inner_text("#room-filter .chip[data-filter=unread]") == "안 읽음 1")
+        page.click("#room-filter .chip[data-filter=direct]"); page.wait_for_timeout(200)
+        check("1:1: 1:1 방만", rooms() == 1 and page.locator("#room-item--Room0002").count() == 1)
+        page.click("#room-filter .chip[data-filter=group]"); page.wait_for_timeout(200)
+        check("단체방: 단체방만", rooms() == 1 and page.locator("#room-item--Room0001").count() == 1)
+        page.click("#room-filter .chip[data-filter=all]"); page.wait_for_timeout(200)
+        enter_room(page)
+        page.set_input_files("#chat-image-input", [make_png(page, f"al{i}.png", 30 + i, 30) for i in range(4)]); page.wait_for_timeout(1800)
+        msgs = page.evaluate("__fakeDump()")["messages"]["-Room0001"]
+        imgs = [k for k, m in msgs.items() if m.get("type") == "image"]
+        albums = {m.get("album") for m in msgs.values() if m.get("type") == "image"}
+        check("여러 장은 같은 묶음 번호로 저장(메시지는 사진마다)", len(imgs) == 4 and len(albums) == 1 and None not in albums)
+        check("한 말풍선에 바둑판(4칸)", page.locator("#msg-box .msg-album").count() == 1 and page.locator("#msg-box .msg-album .album-tile").count() == 4
+              and page.locator("#msg-box img.msg-image").count() == 0)
+        page.locator("#msg-box .album-tile").nth(2).click(); page.wait_for_timeout(200)
+        check("묶음 사진을 누르면 그 사진부터 크게(3/4)", page.inner_text("#viewer-counter") == "3 / 4")
+        page.evaluate("closeImageViewer()")
+        page.evaluate("window.confirm = () => true")
+        page.dispatch_event("#msg-box .album-tile >> nth=1", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=delete]"); page.wait_for_timeout(400)
+        check("묶음 안 한 장만 지우기 → 3칸", page.locator("#msg-box .msg-album .album-tile").count() == 3)
+        page.set_input_files("#chat-image-input", [make_png(page, "one.png", 30, 30)]); page.wait_for_timeout(800)
+        check("한 장만 보내면 묶음 없이 보통 사진", page.locator("#msg-box img.msg-image").count() == 1 and not any(
+            m.get("album") for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "image" and m.get("timestamp", 0) == max(x.get("timestamp", 0) for x in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values())))
+        page.evaluate("openGallery()"); page.wait_for_timeout(200)
+        check("사진 모아보기에는 묶음 사진도 모두(4장)", page.locator("#gallery-grid .gallery-thumb").count() == 4)
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
         # 일반 회원은 관리자 아님

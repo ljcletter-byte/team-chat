@@ -59,6 +59,12 @@
   - 링크: linkifyText가 http/https 주소만 <a target=_blank rel=noopener>로(끝 문장부호 제외). 검색 표시(highlightText)도 검색어 없으면 링크.
   - 전달: 길게 누르기 "전달"(글·사진·위치·스티커, renderedMessages.forwardable) → #forward-sheet(내가 들어간 다른 방) → 내 이름으로 복사(forwarded:true),
     방 미리보기 갱신, 아래 알림(showToast, #wm-toast).
+  - 대화 목록 분류: 검색칸 아래 #room-filter 단추(전체·안 읽음 n·1:1·단체방, setRoomFilter, roomFilter — 기기에 저장 안 함).
+  - 사진 묶음: 한 번에 2장 이상 보내면 각 메시지에 같은 album 번호. listenMessages가 같은 album·같은 사람·연달아인 사진을 첫 사진 자리의
+    .msg-album 바둑판(최대 9칸 + "+n", 6칸 격자로 2·4·5·7·8장 모양 조정)으로 그림. 칸마다 data-msg-id라 길게 누르기·삭제·전달이 그 사진에 적용.
+    묶음 안에서 지운 사진은 자리만 빠짐. 사진 모아보기에는 모두 나옴. 예전 사진(album 없음)은 그대로 한 장씩.
+  - 공지 여러 개: rooms/{방}/notices/{id} = {text, byId, byName, at}, 최대 10개(넘으면 가장 오래된 것 내림). 예전 rooms/{방}/notice도 함께 보임(id 'legacy').
+    배너에 "1/3"(.notice-count 누르면 다음, 옆으로 밀어도 넘김), 새 공지가 오면 그것부터, ✕는 보고 있는 공지만 내림. 투표도 "공지로 올리기" 가능(글로).
 - 위치 보내기(2026-12-02): 입력칸 옆 📍(#send-location-btn) → 확인 → navigator.geolocation 한 번 → 메시지 저장(sendLocationMessage).
   표시는 renderLocationBubble: 작은 지도(OpenStreetMap 지도 조각 tile.openstreetmap.org, 확대 16, 2x2 이내, 출처 표시) + 카카오맵·구글 지도 링크.
   위도·경도는 validLatLng로 숫자·범위를 확인하고 아니면 "위치를 표시할 수 없습니다". 실시간 위치 공유는 없음(웹 앱은 화면이 꺼지면 위치 갱신 불가).
@@ -149,10 +155,12 @@
   pushToken도 있을 수 있으나 그것을 쓰는 requestPushNotificationPermission은 어디에서도 부르지 않습니다.
 - rooms/{방ID}: title, createdBy, creatorName, createdAt, lastMessage, lastTimestamp, isDirect(1:1 대화),
   members·membersInfo·membersJoinedAt(아이디별), password(방 비밀번호의 SHA-256 값, 선택).
-  하위: readStatus/{아이디}(마지막으로 읽은 시각), typing/{아이디}, pinnedBy/{아이디}, schedules/{일정ID}(공유 일정: title·date·yearly·creatorId·creatorName·createdAt), notice(공지).
+  하위: readStatus/{아이디}(마지막으로 읽은 시각), typing/{아이디}, pinnedBy/{아이디}, schedules/{일정ID}(공유 일정: title·date·yearly·creatorId·creatorName·createdAt),
+  notices/{id}(공지 최대 10개), notice(예전 한 개짜리 공지).
 - messages/{방ID}/{메시지ID}: senderId(시스템 메시지는 system), senderName, timestamp와 종류별 내용 —
   글은 text, 사진은 type:'image' + imageUrl·content, 파일은 type:'file' + fileName·fileSize·fileData. 답장은 replyTo(id·senderName·text).
   위치는 type:'location' + lat·lng(소수 6자리)·accuracy(m). lastMessage는 "📍 위치를 보냈습니다."
+  여러 장 사진은 album(묶음 번호), 수정한 글은 editedAt, 전달한 것은 forwarded:true.
   스티커는 type:'sticker' + sticker(코드). 공감은 메시지 아래 reactions/{아이디}. 투표는 type:'poll' + question·options·closed·votes/{아이디}.
 - invites/{코드}: code, groupId, createdBy, createdAt, isUsed, usedBy.
 - 사진과 파일(5MB 이하)은 별도 저장소(Storage) 없이 base64 글자로 메시지 안에 그대로 들어갑니다(sendImageMessage, sendFileMessage).
@@ -229,3 +237,4 @@
 - 2026-12-08 카톡식 개편 1: 말풍선 꼬리·대화 배경, 둥근 네모 사진, 입력창 ＋ 메뉴(카메라 추가)·입력칸 안 스티커, 방 길게 누르기(고정·알림 끄기·나가기). 시험 353개.
 - 2026-12-08 카톡식 개편 2: 가족 탭 맨 위 내 프로필·생일인 가족, 프로필 생일·배경 사진(규칙 추가, 사용자 재게시 필요), 대화방 배너에 생일. 시험 375개.
 - 2026-12-08 카톡식 개편 3: 보낸 메시지 수정(24시간), 주소 누르면 열기, 다른 방으로 전달. 시험 391개.
+- 2026-12-08 카톡식 개편 4: 대화 목록 분류(전체·안 읽음·1:1·단체방), 사진 여러 장 한 말풍선 바둑판, 공지 최대 10개(넘겨 보기). 시험 406개.

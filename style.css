@@ -919,3 +919,20 @@ button.msg-unread:hover { text-decoration: underline; }
 .forward-list { max-height: 50dvh; overflow-y: auto; }
 .toast { position: fixed; left: 50%; bottom: calc(5.5rem + var(--safe-bottom)); transform: translate(-50%, 1rem); background: rgba(30, 38, 34, .9); color: #fff; padding: .625rem 1rem; border-radius: 999px; font-size: .875rem; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 3000; max-width: 90vw; text-align: center; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* 대화 목록 분류 / 공지 여러 개 */
+.room-filter { display: flex; gap: .375rem; padding: 0 1rem .5rem; overflow-x: auto; flex-shrink: 0; scrollbar-width: none; }
+.room-filter::-webkit-scrollbar { display: none; }
+.chip { flex-shrink: 0; height: 2rem; padding: 0 .875rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-sub); font-size: .8125rem; font-weight: 600; }
+.chip.active { background: var(--text); border-color: var(--text); color: var(--surface); }
+.notice-count { flex-shrink: 0; align-self: center; height: 1.75rem; padding: 0 .5rem; border-radius: 999px; background: var(--fill); color: var(--text-sub); font-size: .75rem; font-weight: 700; display: inline-flex; align-items: center; }
+
+/* 사진 묶음 */
+.msg-album { display: grid; gap: 2px; width: min(15rem, 62vw); border-radius: 14px; overflow: hidden; grid-template-columns: repeat(6, 1fr); }
+.msg-album .album-tile { grid-column: span 2; }
+.msg-album.n2 .album-tile, .msg-album.n4 .album-tile,
+.msg-album.n5 .album-tile:nth-child(n+4), .msg-album.n8 .album-tile:nth-child(n+7) { grid-column: span 3; }
+.msg-album.n7 .album-tile:nth-child(7) { grid-column: span 6; aspect-ratio: 2 / 1; }
+.album-tile { position: relative; aspect-ratio: 1; padding: 0; background: var(--fill); overflow: hidden; -webkit-touch-callout: none; }
+.album-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.album-more { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); color: #fff; font-size: 1.25rem; font-weight: 700; }

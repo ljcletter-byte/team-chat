@@ -1547,6 +1547,37 @@ function listenMessages(roomId) {
         let lastDateHeader = '';
         renderedMessages = {};
 
+        // 📷 한 번에 보낸 사진 여러 장(같은 album 번호·같은 사람·연달아)은 첫 사진 자리에 바둑판으로 모아 보여 줍니다.
+        const albumPhotos = {};
+        const albumMembers = [];
+        {
+            const kept = [];
+            visible.forEach((item) => {
+                const m = item.msg;
+                const src = (!m.isDeleted && m.type === 'image') ? safeUrl(m.imageUrl || m.content || '', true) : '';
+                const head = kept[kept.length - 1];
+                // 묶음 안에서 지운 사진은 자리만 빠짐(묶음이 나뉘지 않게)
+                if (m.isDeleted && typeof m.album === 'string' && head && head.msg.album === m.album && head.msg.senderId === m.senderId && albumPhotos[head.msgId]) return;
+                if (src && typeof m.album === 'string' && head && head.msg.album === m.album && head.msg.senderId === m.senderId && !head.msg.isDeleted && albumPhotos[head.msgId]
+                    && albumPhotos[head.msgId].length < 30) {
+                    albumPhotos[head.msgId].push({ id: item.msgId, src });
+                    albumMembers.push({ item, src });
+                    return;
+                }
+                if (src && typeof m.album === 'string') albumPhotos[item.msgId] = [{ id: item.msgId, src }];
+                kept.push(item);
+            });
+            Object.keys(albumPhotos).forEach(k => { if (albumPhotos[k].length < 2) delete albumPhotos[k]; });
+            visible.length = 0;
+            kept.forEach(x => visible.push(x));
+        }
+        albumMembers.forEach(({ item, src }) => {
+            renderedMessages[item.msgId] = {
+                senderName: item.msg.senderName || '알 수 없음', myReaction: null, text: '', imgSrc: src, timestamp: item.msg.timestamp || 0,
+                searchText: '', noticeText: '', pollNotice: '', replyText: '사진', isMe: item.isMe, isDeleted: false, editable: false, forwardable: true
+            };
+        });
+
         visible.forEach((item, i) => {
             const { msg, msgId, isMe, isSystem } = item;
             const prev = visible[i - 1];
@@ -1602,6 +1633,11 @@ function listenMessages(roomId) {
 
             if (msg.isDeleted) {
                 contentHtml = `<div class="bubble deleted"><i class="fa-solid fa-ban"></i> 삭제된 메시지입니다.</div>`;
+            } else if (isImageMsg && albumPhotos[msgId]) {
+                const ph = albumPhotos[msgId];
+                const shown = ph.slice(0, 9);
+                contentHtml = `<div class="msg-album n${Math.min(shown.length, 9)}">${shown.map((p, k) =>
+                    `<button class="album-tile bubble-target" data-msg-id="${escapeHtml(p.id)}" onclick="openRoomPhoto(${jsArg(p.id)})" aria-label="사진 ${k + 1}"><img src="${escapeHtml(p.src)}" alt="" loading="lazy">${(k === 8 && ph.length > 9) ? `<span class="album-more">+${ph.length - 9}</span>` : ''}</button>`).join('')}</div>`;
             } else if (isImageMsg) {
                 contentHtml = imgSrc
                     ? `<img class="msg-image bubble-target" src="${escapeHtml(imgSrc)}" alt="사진" onclick="openRoomPhoto(${jsArg(msgId)})">`
@@ -1636,6 +1672,7 @@ function listenMessages(roomId) {
                 timestamp: msg.timestamp || 0,
                 searchText: msg.isDeleted ? '' : (msg.type === 'poll' ? pollQuestion(msg) : String(msg.text || msg.fileName || '')),
                 noticeText: (!msg.isDeleted && !msg.type && typeof msg.text === 'string') ? msg.text : '',
+                pollNotice: (!msg.isDeleted && msg.type === 'poll') ? `📊 투표: ${pollQuestion(msg)} — 대화방에서 투표해 주세요` : '',
                 replyText: msg.type === 'poll' ? `📊 ${pollQuestion(msg)}` : msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
                 isMe,
                 isDeleted: !!msg.isDeleted,
@@ -1959,6 +1996,9 @@ let roomLiveCb = null;
 let currentRoomData = {};
 
 function startRoomLiveListener(roomId) {
+    noticeIndex = 0;
+    shownNoticeId = null;
+    newestNoticeId = null;
     stopRoomLiveListener();
     roomLiveRef = database.ref(`rooms/${roomId}`);
     roomLiveCb = roomLiveRef.on('value', (snap) => {
@@ -2175,19 +2215,71 @@ async function createPoll() {
 const NOTICE_MAX = 300;
 
 function onRoomDataChanged(room) {
-    renderNotice(room.notice);
+    renderNotice();
     if (typeof renderEventBanner === 'function') renderEventBanner(room.schedules);
 }
 
-function renderNotice(notice) {
+// 공지는 최대 10개: rooms/{방}/notices/{id} = {text, byId, byName, at}. 예전 한 개짜리 rooms/{방}/notice도 함께 보여 줌(id 'legacy').
+const NOTICE_LIMIT = 10;
+let noticeIndex = 0;
+let shownNoticeId = null;
+let newestNoticeId = null;
+function noticeList(room) {
+    const out = [];
+    const add = (id, n) => {
+        if (n && typeof n.text === 'string' && n.text.trim()) out.push({ id, text: n.text.slice(0, NOTICE_MAX), byName: typeof n.byName === 'string' ? n.byName : '', at: Number(n.at) || 0 });
+    };
+    if (room && room.notices && typeof room.notices === 'object') Object.keys(room.notices).forEach(k => add(k, room.notices[k]));
+    if (room && room.notice) add('legacy', room.notice);
+    return out.sort((x, y) => y.at - x.at).slice(0, NOTICE_LIMIT);
+}
+
+function renderNotice() {
     const bar = document.getElementById('room-notice');
     if (!bar) return;
-    const text = notice && typeof notice.text === 'string' ? notice.text.slice(0, NOTICE_MAX) : '';
-    bar.classList.toggle('hidden', !text);
-    if (!text) return;
-    bar.querySelector('.notice-text').innerText = text;
-    bar.querySelector('.notice-by').innerText = notice.byName ? `${notice.byName} 님` : '';
+    const list = noticeList(currentRoomData);
+    bar.classList.toggle('hidden', !list.length);
+    if (!list.length) { shownNoticeId = null; return; }
+    // 새 공지가 올라오면 그것부터 보여 줌
+    if (list[0].id !== newestNoticeId) { newestNoticeId = list[0].id; shownNoticeId = list[0].id; }
+    const keep = list.findIndex(n => n.id === shownNoticeId);
+    noticeIndex = keep >= 0 ? keep : Math.min(noticeIndex, list.length - 1);
+    const n = list[noticeIndex];
+    shownNoticeId = n.id;
+    bar.querySelector('.notice-text').innerText = n.text;
+    bar.querySelector('.notice-by').innerText = n.byName ? `${n.byName} 님` : '';
+    const cnt = bar.querySelector('.notice-count');
+    if (cnt) {
+        cnt.style.display = list.length > 1 ? 'inline-flex' : 'none';
+        cnt.innerText = `${noticeIndex + 1}/${list.length}`;
+    }
 }
+
+function stepNotice(delta, event) {
+    if (event) event.stopPropagation();
+    const list = noticeList(currentRoomData);
+    if (list.length < 2) return;
+    noticeIndex = (noticeIndex + delta + list.length) % list.length;
+    shownNoticeId = list[noticeIndex].id;
+    renderNotice();
+}
+
+(function bindNoticeSwipe() {
+    let sx = 0, sy = 0, swiped = false;
+    document.addEventListener('touchstart', (e) => {
+        if (!e.target.closest || !e.target.closest('#room-notice')) return;
+        sx = e.touches[0].clientX; sy = e.touches[0].clientY; swiped = false;
+    }, { passive: true });
+    document.addEventListener('touchend', (e) => {
+        if (!e.target.closest || !e.target.closest('#room-notice')) return;
+        const t = e.changedTouches[0];
+        const dx = t.clientX - sx, dy = t.clientY - sy;
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { swiped = true; stepNotice(dx < 0 ? 1 : -1); }
+    }, { passive: true });
+    document.addEventListener('click', (e) => {
+        if (swiped && e.target.closest && e.target.closest('#room-notice')) { e.stopPropagation(); swiped = false; }
+    }, true);
+})();
 
 function toggleNoticeExpand() {
     document.getElementById('room-notice')?.classList.toggle('expanded');
@@ -2198,8 +2290,12 @@ function openNoticeEditor(prefill) {
     const modal = document.getElementById('notice-modal');
     const input = document.getElementById('notice-input');
     if (!modal || !input) return;
-    const cur = currentRoomData && currentRoomData.notice && currentRoomData.notice.text;
-    input.value = (prefill !== undefined ? prefill : (cur || '')).slice(0, NOTICE_MAX);
+    input.value = (prefill !== undefined ? String(prefill) : '').slice(0, NOTICE_MAX);
+    const hint = document.getElementById('notice-count-hint');
+    if (hint) {
+        const n = noticeList(currentRoomData).length;
+        hint.innerText = n >= NOTICE_LIMIT ? `공지는 ${NOTICE_LIMIT}개까지예요. 올리면 가장 오래된 공지가 내려가요.` : `지금 공지 ${n}개 · ${NOTICE_LIMIT}개까지 올릴 수 있어요.`;
+    }
     modal.style.display = 'flex';
     setTimeout(() => input.focus(), 50);
 }
@@ -2220,12 +2316,17 @@ async function setRoomNotice(text) {
     if (!currentRoomId || !currentUser) return;
     const roomId = currentRoomId;
     try {
-        await database.ref(`rooms/${roomId}/notice`).set({
-            text: String(text).slice(0, NOTICE_MAX),
-            byId: currentUser.id,
-            byName: currentUser.name,
-            at: Date.now()
-        });
+        const ref = database.ref(`rooms/${roomId}/notices`).push();
+        const updates = {
+            [`notices/${ref.key}`]: { text: String(text).slice(0, NOTICE_MAX), byId: currentUser.id, byName: currentUser.name, at: Date.now() }
+        };
+        const list = noticeList(currentRoomData);
+        if (list.length >= NOTICE_LIMIT) {
+            list.slice(NOTICE_LIMIT - 1).forEach(n => { updates[n.id === 'legacy' ? 'notice' : `notices/${n.id}`] = null; });
+        }
+        await database.ref(`rooms/${roomId}`).update(updates);
+        shownNoticeId = ref.key;
+        noticeIndex = 0;
         await database.ref(`messages/${roomId}`).push({
             senderId: 'system',
             senderName: '📢 공지',
@@ -2240,10 +2341,11 @@ async function setRoomNotice(text) {
 
 async function clearRoomNotice(event) {
     if (event) event.stopPropagation();
-    if (!currentRoomId) return;
-    if (!confirm('공지를 내릴까요?')) return;
+    if (!currentRoomId || !shownNoticeId) return;
+    if (!confirm('이 공지를 내릴까요?')) return;
+    const path = shownNoticeId === 'legacy' ? 'notice' : `notices/${shownNoticeId}`;
     try {
-        await database.ref(`rooms/${currentRoomId}/notice`).remove();
+        await database.ref(`rooms/${currentRoomId}/${path}`).remove();
     } catch (e) {
         console.error('공지 내리기 실패:', e);
     }
@@ -2281,6 +2383,7 @@ function openMessageActions(msgId) {
             ${info.forwardable ? '<button class="sheet-btn" data-act="forward"><i class="fa-solid fa-share"></i>전달</button>' : ''}
             ${info.editable ? '<button class="sheet-btn" data-act="edit"><i class="fa-solid fa-pen"></i>수정</button>' : ''}
             ${info.noticeText ? '<button class="sheet-btn" data-act="notice"><i class="fa-solid fa-bullhorn"></i>공지로 올리기</button>' : ''}
+            ${info.pollNotice ? '<button class="sheet-btn" data-act="notice"><i class="fa-solid fa-bullhorn"></i>공지로 올리기</button>' : ''}
             ${info.isMe ? '<button class="sheet-btn danger" data-act="delete"><i class="fa-regular fa-trash-can"></i>삭제</button>' : ''}
             <button class="sheet-btn cancel" data-act="cancel">닫기</button>
         </div>`;
@@ -2308,7 +2411,7 @@ function handleMessageAction(act) {
     if (!info) return;
     if (act === 'reply') setReplyTarget(msgId, info.senderName, info.replyText);
     else if (act === 'readers') openReadReceipts(msgId);
-    else if (act === 'notice') openNoticeEditor(info.noticeText);
+    else if (act === 'notice') openNoticeEditor(info.noticeText || info.pollNotice);
     else if (act === 'copy') {
         try { navigator.clipboard.writeText(info.text); } catch (e) {}
     } else if (act === 'delete') deleteMessage(msgId);
@@ -2393,7 +2496,7 @@ function showToast(text) {
 (function bindMessageLongPress() {
     let timer = null, startX = 0, startY = 0;
     const findTarget = (el) => {
-        const row = el && el.closest ? el.closest('.msg-row') : null;
+        const row = el && el.closest ? el.closest('[data-msg-id]') : null;
         if (!row || !el.closest('.bubble-target')) return null;
         return row.dataset.msgId || null;
     };
@@ -2719,6 +2822,8 @@ async function sendImageMessage(fileInput) {
     if (attachBtn) attachBtn.classList.add('busy');
     const roomId = currentRoomId;
     let sent = 0, failed = 0, lastTs = 0;
+    // 여러 장을 한 번에 보내면 같은 묶음 번호(album)를 붙여 한 말풍선에 모아 보여 줍니다.
+    const album = files.length > 1 ? `al${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` : null;
     try {
         for (const file of files) {
             try {
@@ -2730,7 +2835,8 @@ async function sendImageMessage(fileInput) {
                     senderName: currentUser.name,
                     type: 'image',
                     imageUrl: dataUrl,
-                    timestamp: lastTs
+                    timestamp: lastTs,
+                    ...(album ? { album } : {})
                 });
                 sent++;
             } catch (err) {
@@ -2935,14 +3041,24 @@ function loadChatRooms() {
 
 // 방 목록 화면 그리기(데이터는 roomListCache). 알림 끄기처럼 기기에만 저장한 설정이 바뀌면 이것만 다시 부릅니다.
 let roomListCache = [];
+let roomFilter = 'all';
+function setRoomFilter(f) {
+    roomFilter = ['all', 'unread', 'direct', 'group'].includes(f) ? f : 'all';
+    document.querySelectorAll('#room-filter .chip').forEach(c => c.classList.toggle('active', c.dataset.filter === roomFilter));
+    renderRoomList();
+}
 function renderRoomList() {
     const chatListEl = document.getElementById('chat-list');
     if (!chatListEl) return;
-    const validRooms = roomListCache;
+    const validRooms = roomListCache.filter(({ room, unreadCount }) =>
+        roomFilter === 'all' || (roomFilter === 'unread' && unreadCount > 0) || (roomFilter === 'direct' && room.isDirect) || (roomFilter === 'group' && !room.isDirect));
+    const unreadTotal = roomListCache.filter(r => r.unreadCount > 0).length;
+    const unreadChip = document.querySelector('#room-filter .chip[data-filter="unread"]');
+    if (unreadChip) unreadChip.innerText = unreadTotal ? `안 읽음 ${unreadTotal}` : '안 읽음';
     const isAdminView = checkIsAdmin(currentUser);
         chatListEl.innerHTML = '';
         if (validRooms.length === 0) {
-            chatListEl.innerHTML = EMPTY_ROOMS_HTML;
+            chatListEl.innerHTML = (roomFilter !== 'all' && roomListCache.length) ? '<div class="empty"><i class="fa-regular fa-comments"></i><strong>해당하는 대화방이 없어요</strong></div>' : EMPTY_ROOMS_HTML;
             return;
         }
 
@@ -2986,6 +3102,7 @@ function renderRoomList() {
         });
 
         chatListEl.appendChild(fragment);
+        if (document.getElementById('chat-search-input')?.value) filterChatRooms();
 }
 
 // ==========================================

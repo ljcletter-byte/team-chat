@@ -156,36 +156,55 @@ function backToRoomList() {
 // 📩 답장 미리보기 바 (입력창 바로 위)
 function initReplyPreviewBar() {
     if (document.getElementById('reply-preview-bar')) return;
-    const inputEl = document.getElementById('chat-input-text');
-    const container = inputEl ? inputEl.parentElement : null;
+    const container = document.querySelector('.chat-input-area');
     if (!container) return;
     const bar = document.createElement('div');
     bar.id = 'reply-preview-bar';
     bar.className = 'reply-bar';
     bar.style.display = 'none';
     bar.innerHTML = `
-        <i class="fa-solid fa-reply"></i>
-        <div class="reply-bar-text"><b>답장</b> <span id="reply-preview-text"></span></div>
-        <button class="icon-btn" onclick="cancelReply()" aria-label="답장 취소"><i class="fa-solid fa-xmark"></i></button>
+        <i id="reply-bar-icon" class="fa-solid fa-reply"></i>
+        <div class="reply-bar-text"><b id="reply-bar-label">답장</b> <span id="reply-preview-text"></span></div>
+        <button class="icon-btn" onclick="cancelReply()" aria-label="취소"><i class="fa-solid fa-xmark"></i></button>
     `;
     container.insertBefore(bar, container.firstChild);
 }
 
-function setReplyTarget(msgId, senderName, text) {
+function showInputBar(icon, label, text) {
     initReplyPreviewBar();
-    replyingTo = { id: msgId, senderName: senderName, text: text };
-    
     const previewBar = document.getElementById('reply-preview-bar');
-    const previewText = document.getElementById('reply-preview-text');
-    if (previewBar && previewText) {
-        previewText.innerText = `${senderName}: ${text}`;
-        previewBar.style.display = 'flex';
-    }
+    if (!previewBar) return;
+    document.getElementById('reply-bar-icon').className = icon;
+    document.getElementById('reply-bar-label').innerText = label;
+    document.getElementById('reply-preview-text').innerText = text;
+    previewBar.style.display = 'flex';
+}
+
+function setReplyTarget(msgId, senderName, text) {
+    if (editingMsgId) cancelReply();
+    replyingTo = { id: msgId, senderName: senderName, text: text };
+    showInputBar('fa-solid fa-reply', '답장', `${senderName}: ${text}`);
     document.getElementById('chat-input-text')?.focus();
+}
+
+// ✏️ 보낸 메시지 수정(24시간 안, 글 메시지만)
+const EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+let editingMsgId = null;
+function setEditTarget(msgId, text) {
+    replyingTo = null;
+    editingMsgId = msgId;
+    showInputBar('fa-solid fa-pen', '메시지 수정', text);
+    const input = document.getElementById('chat-input-text');
+    if (input) { input.value = text; input.focus(); }
 }
 
 function cancelReply() {
     replyingTo = null;
+    if (editingMsgId) {
+        editingMsgId = null;
+        const input = document.getElementById('chat-input-text');
+        if (input) input.value = '';
+    }
     const previewBar = document.getElementById('reply-preview-bar');
     if (previewBar) previewBar.style.display = 'none';
 }
@@ -1606,7 +1625,7 @@ function listenMessages(roomId) {
                         <div><div class="file-name">${escapeHtml(msg.fileName || 'file')}</div>${fileLinkHtml}</div>
                     </div>`;
             } else {
-                contentHtml = `<div class="bubble bubble-target tail">${replyQuoteHtml}<div class="bubble-text">${escapeHtml(msg.text || msg.content || '')}</div></div>`;
+                contentHtml = `<div class="bubble bubble-target tail">${replyQuoteHtml}<div class="bubble-text">${linkifyText(msg.text || msg.content || '')}</div></div>`;
             }
 
             renderedMessages[msgId] = {
@@ -1619,7 +1638,9 @@ function listenMessages(roomId) {
                 noticeText: (!msg.isDeleted && !msg.type && typeof msg.text === 'string') ? msg.text : '',
                 replyText: msg.type === 'poll' ? `📊 ${pollQuestion(msg)}` : msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
                 isMe,
-                isDeleted: !!msg.isDeleted
+                isDeleted: !!msg.isDeleted,
+                editable: isMe && !msg.isDeleted && !msg.type && typeof msg.text === 'string' && (Date.now() - (msg.timestamp || 0)) < EDIT_WINDOW_MS,
+                forwardable: !msg.isDeleted && !isSystem && (!msg.type || ['image', 'location', 'sticker'].includes(msg.type))
             };
 
             const showName = !isMe && !sameSenderAsPrev;
@@ -1642,6 +1663,7 @@ function listenMessages(roomId) {
                         ${contentHtml}
                         <div class="msg-meta">
                             ${unreadCount > 0 ? `<button class="msg-unread" onclick="openReadReceipts(${jsArg(msgId)})" aria-label="안 읽은 사람 ${unreadCount}명">${unreadCount}</button>` : ''}
+                            ${(msg.editedAt && !msg.isDeleted) ? '<span class="msg-edited">수정됨</span>' : ''}
                             ${showTime ? `<span class="msg-time">${escapeHtml(formatTime(msg.timestamp))}</span>` : ''}
                         </div>
                         ${msg.isDeleted ? '' : `<button class="msg-more" onclick="openMessageActions(${jsArg(msgId)})" aria-label="메시지 메뉴"><i class="fa-solid fa-ellipsis"></i></button>`}
@@ -1681,8 +1703,24 @@ function closeMessageSearch() {
     applyMessageSearch();
 }
 
+// 글 속 인터넷 주소(http/https)를 누르면 새 창으로 열리게
+const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+function linkifyText(raw) {
+    const s = String(raw || '');
+    let out = '', last = 0;
+    s.replace(URL_RE, (m, at) => {
+        let url = m;
+        const trail = url.match(/[.,!?)\]}'"…]+$/);
+        if (trail) url = url.slice(0, -trail[0].length);
+        out += escapeHtml(s.slice(last, at)) + `<a class="msg-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`;
+        last = at + url.length;
+        return m;
+    });
+    return out + escapeHtml(s.slice(last));
+}
+
 function highlightText(raw, q) {
-    if (!q) return escapeHtml(raw);
+    if (!q) return linkifyText(raw);
     const lower = raw.toLowerCase();
     let out = '', i = 0;
     while (true) {
@@ -2240,6 +2278,8 @@ function openMessageActions(msgId) {
             <button class="sheet-btn" data-act="reply"><i class="fa-solid fa-reply"></i>답장</button>
             <button class="sheet-btn" data-act="readers"><i class="fa-regular fa-eye"></i>읽은 사람</button>
             ${info.text ? '<button class="sheet-btn" data-act="copy"><i class="fa-regular fa-copy"></i>복사</button>' : ''}
+            ${info.forwardable ? '<button class="sheet-btn" data-act="forward"><i class="fa-solid fa-share"></i>전달</button>' : ''}
+            ${info.editable ? '<button class="sheet-btn" data-act="edit"><i class="fa-solid fa-pen"></i>수정</button>' : ''}
             ${info.noticeText ? '<button class="sheet-btn" data-act="notice"><i class="fa-solid fa-bullhorn"></i>공지로 올리기</button>' : ''}
             ${info.isMe ? '<button class="sheet-btn danger" data-act="delete"><i class="fa-regular fa-trash-can"></i>삭제</button>' : ''}
             <button class="sheet-btn cancel" data-act="cancel">닫기</button>
@@ -2272,6 +2312,81 @@ function handleMessageAction(act) {
     else if (act === 'copy') {
         try { navigator.clipboard.writeText(info.text); } catch (e) {}
     } else if (act === 'delete') deleteMessage(msgId);
+    else if (act === 'edit') setEditTarget(msgId, info.text);
+    else if (act === 'forward') openForwardPicker(msgId);
+}
+
+// ↪️ 메시지 전달: 내가 들어가 있는 다른 방 고르기 → 내 이름으로 같은 내용을 보냄
+function openForwardPicker(msgId) {
+    const rooms = roomListCache.filter(r => r.isJoined && r.roomId !== currentRoomId);
+    let sheet = document.getElementById('forward-sheet');
+    if (!sheet) {
+        sheet = document.createElement('div');
+        sheet.id = 'forward-sheet';
+        sheet.className = 'sheet-overlay';
+        sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.style.display = 'none'; });
+        document.body.appendChild(sheet);
+    }
+    const nameOf = (r) => {
+        if (r.room.isDirect && r.room.membersInfo && currentUser) {
+            const pid = Object.keys(r.room.membersInfo).find(id => id !== currentUser.id);
+            if (pid) return String(r.room.membersInfo[pid] || '대화방');
+        }
+        return String(r.room.title || '대화방');
+    };
+    sheet.innerHTML = `<div class="sheet" role="menu"><div class="sheet-preview"><b>어느 방으로 보낼까요?</b></div>
+        <div class="forward-list">${rooms.length ? rooms.map(r => `<button class="sheet-btn" data-room="${escapeHtml(r.roomId)}"><i class="fa-regular fa-comment"></i><span></span></button>`).join('') : '<div class="empty" style="padding:1rem"><span>보낼 수 있는 다른 대화방이 없어요.</span></div>'}</div>
+        <button class="sheet-btn cancel" data-act="cancel">닫기</button></div>`;
+    sheet.querySelectorAll('.forward-list .sheet-btn').forEach((btn, i) => {
+        btn.querySelector('span').innerText = nameOf(rooms[i]);
+        btn.addEventListener('click', () => { sheet.style.display = 'none'; forwardMessage(msgId, rooms[i].roomId, nameOf(rooms[i])); });
+    });
+    sheet.querySelector('.cancel').addEventListener('click', () => { sheet.style.display = 'none'; });
+    sheet.style.display = 'flex';
+}
+
+async function forwardMessage(msgId, targetRoomId, targetName) {
+    if (!currentRoomId || !currentUser || !targetRoomId) return;
+    try {
+        const msg = (await database.ref(`messages/${currentRoomId}/${msgId}`).once('value')).val();
+        if (!msg || msg.isDeleted) return;
+        const now = Date.now();
+        const out = { senderId: currentUser.id, senderName: currentUser.name, timestamp: now, forwarded: true };
+        let last = '';
+        if (!msg.type && typeof msg.text === 'string') { out.text = msg.text; last = msg.text; }
+        else if (msg.type === 'image') {
+            const src = safeUrl(msg.imageUrl || msg.content || '');
+            if (!src) return;
+            out.type = 'image'; out.imageUrl = src; last = '📷 사진을 보냈습니다.';
+        } else if (msg.type === 'location') {
+            const p = validLatLng(msg);
+            if (!p) return;
+            Object.assign(out, { type: 'location', lat: p.lat, lng: p.lng }); last = '📍 위치를 보냈습니다.';
+        } else if (msg.type === 'sticker' && STICKER_CODES.has(msg.sticker)) {
+            Object.assign(out, { type: 'sticker', sticker: msg.sticker }); last = '😊 스티커를 보냈습니다.';
+        } else return;
+        await database.ref(`messages/${targetRoomId}`).push(out);
+        await database.ref(`rooms/${targetRoomId}`).update({ lastMessage: last, lastTimestamp: now });
+        showToast(`'${targetName}'에 전달했어요.`);
+    } catch (e) {
+        console.error('전달 실패:', e);
+        alert('전달하지 못했습니다.');
+    }
+}
+
+function showToast(text) {
+    let t = document.getElementById('wm-toast');
+    if (!t) {
+        t = document.createElement('div');
+        t.id = 'wm-toast';
+        t.className = 'toast';
+        t.setAttribute('role', 'status');
+        document.body.appendChild(t);
+    }
+    t.innerText = text;
+    t.classList.add('show');
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => t.classList.remove('show'), 2200);
 }
 
 // 길게 누르기(휴대폰)·오른쪽 클릭(컴퓨터)으로 메뉴 열기
@@ -2395,6 +2510,25 @@ async function sendTextMessage() {
 
     const text = input.value.trim();
     if (!text || !currentRoomId || !currentUser) return;
+
+    if (editingMsgId) {
+        const id = editingMsgId;
+        const info = renderedMessages[id];
+        if (!info || !info.editable) { cancelReply(); return alert('이 메시지는 더 이상 고칠 수 없어요. (보낸 지 24시간 안에만 고칠 수 있어요)'); }
+        try {
+            await database.ref(`messages/${currentRoomId}/${id}`).update({ text, editedAt: Date.now() });
+            if (currentRoomData && currentRoomData.lastTimestamp === info.timestamp) {
+                await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: text });
+            }
+            editingMsgId = null;
+            input.value = '';
+            cancelReply();
+        } catch (e) {
+            console.error('메시지 수정 실패:', e);
+            alert('메시지를 고치지 못했습니다.');
+        }
+        return;
+    }
 
     try {
         setTypingStatus(false);

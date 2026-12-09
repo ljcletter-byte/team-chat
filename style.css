@@ -910,3 +910,12 @@ button.msg-unread:hover { text-decoration: underline; }
 .profile-card.has-cover::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 11rem; background: var(--cover) center / cover no-repeat; }
 .profile-card.has-cover > * { position: relative; }
 .profile-card.has-cover .profile-card-avatar .avatar { box-shadow: 0 0 0 4px var(--surface); }
+
+/* 메시지 수정·링크·전달 */
+.reply-bar { flex-basis: 100%; }
+.msg-edited { font-size: .6875rem; color: var(--chat-meta); white-space: nowrap; }
+.msg-link { color: inherit; text-decoration: underline; word-break: break-all; }
+.msg-row.other .msg-link { color: var(--accent-text); }
+.forward-list { max-height: 50dvh; overflow-y: auto; }
+.toast { position: fixed; left: 50%; bottom: calc(5.5rem + var(--safe-bottom)); transform: translate(-50%, 1rem); background: rgba(30, 38, 34, .9); color: #fff; padding: .625rem 1rem; border-radius: 999px; font-size: .875rem; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 3000; max-width: 90vw; text-align: center; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }

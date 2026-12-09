@@ -53,6 +53,12 @@
     대화방 배너(renderEventBanner)에 방 사람 생일도 함께(memberBirthdayEvents), 오늘이면 꽃가루.
   - 프로필 배경 사진: profileCovers/{아이디} = 세로 600x800 JPEG(25만 글자 미만, makeCoverPhoto). users와 따로 두어 목록을 받을 때 같이 받지 않음.
     프로필 카드를 열 때만 읽음(getCover, coverCache). 강퇴 때 함께 지움.
+  - 메시지 수정: 내 글 메시지만, 보낸 지 24시간 안(EDIT_WINDOW_MS, renderedMessages.editable). 길게 누르기 "수정" → 입력칸에 글 + "메시지 수정" 줄
+    (setEditTarget, editingMsgId, 답장 줄과 같은 #reply-preview-bar — 이제 .chat-input-area 맨 위 한 줄) → sendTextMessage가 update {text, editedAt}.
+    마지막 메시지면 방 미리보기도 바꿈. 말풍선 옆 "수정됨"(.msg-edited). 규칙 추가 없음(내 메시지 수정은 원래 허용, 24시간 제한은 화면에서만).
+  - 링크: linkifyText가 http/https 주소만 <a target=_blank rel=noopener>로(끝 문장부호 제외). 검색 표시(highlightText)도 검색어 없으면 링크.
+  - 전달: 길게 누르기 "전달"(글·사진·위치·스티커, renderedMessages.forwardable) → #forward-sheet(내가 들어간 다른 방) → 내 이름으로 복사(forwarded:true),
+    방 미리보기 갱신, 아래 알림(showToast, #wm-toast).
 - 위치 보내기(2026-12-02): 입력칸 옆 📍(#send-location-btn) → 확인 → navigator.geolocation 한 번 → 메시지 저장(sendLocationMessage).
   표시는 renderLocationBubble: 작은 지도(OpenStreetMap 지도 조각 tile.openstreetmap.org, 확대 16, 2x2 이내, 출처 표시) + 카카오맵·구글 지도 링크.
   위도·경도는 validLatLng로 숫자·범위를 확인하고 아니면 "위치를 표시할 수 없습니다". 실시간 위치 공유는 없음(웹 앱은 화면이 꺼지면 위치 갱신 불가).
@@ -222,3 +228,4 @@
 - 2026-12-05 기념일: 일정 "매년 반복", D-day 표시·가까운 순 정렬, 대화방 위 다가오는 일정 배너, 오늘 일정 꽃가루(하루 한 번)·방 목록 표시. 시험 339개.
 - 2026-12-08 카톡식 개편 1: 말풍선 꼬리·대화 배경, 둥근 네모 사진, 입력창 ＋ 메뉴(카메라 추가)·입력칸 안 스티커, 방 길게 누르기(고정·알림 끄기·나가기). 시험 353개.
 - 2026-12-08 카톡식 개편 2: 가족 탭 맨 위 내 프로필·생일인 가족, 프로필 생일·배경 사진(규칙 추가, 사용자 재게시 필요), 대화방 배너에 생일. 시험 375개.
+- 2026-12-08 카톡식 개편 3: 보낸 메시지 수정(24시간), 주소 누르면 열기, 다른 방으로 전달. 시험 391개.

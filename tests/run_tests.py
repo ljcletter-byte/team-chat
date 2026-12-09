@@ -1469,6 +1469,72 @@ def main():
         check("로그아웃 상태: 배경 사진 못 읽음", attempt(page, "await database.ref('profileCovers/tester2').once('value')") == "PERMISSION_DENIED")
         ctx.close()
 
+        print("[23] 메시지 수정·링크·전달")
+        def two_rooms(db):
+            db["rooms"]["-Room0002"] = {"title": "가짜 둘째방", "createdBy": "tester1", "creatorName": "가짜엄마", "createdAt": NOW - 9_000_000,
+                                        "lastMessage": "", "lastTimestamp": NOW - 9_000_000, "members": {"tester1": True, "tester2": True},
+                                        "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"}, "membersJoinedAt": {"tester1": NOW - 9_000_000, "tester2": NOW - 9_000_000}}
+            db["messages"]["-Room0002"] = {"-A0001": {"senderId": "system", "senderName": "시스템", "text": "방이 만들어졌어요", "timestamp": NOW - 9_000_000}}
+            db["rooms"]["-Room0001"]["membersJoinedAt"]["tester1"] = NOW - 100_000_000
+            db["messages"]["-Room0001"]["-A0090"] = {"senderId": "tester1", "senderName": "가짜엄마", "text": "어제 보낸 글", "timestamp": NOW - 90_000_000}
+            return db
+        db = two_rooms(seed())
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        send(page, "저녁 7시에 봐요"); page.wait_for_timeout(300)
+        mine = [k for k, m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].items() if m.get("text") == "저녁 7시에 봐요"][0]
+        page.dispatch_event(f"#msg-{mine} .bubble", "contextmenu")
+        check("내 글 메뉴에 수정·전달", page.locator("#msg-action-sheet .sheet-btn[data-act=edit]").count() == 1 and page.locator("#msg-action-sheet .sheet-btn[data-act=forward]").count() == 1)
+        page.click("#msg-action-sheet .sheet-btn[data-act=edit]")
+        check("수정: 입력칸에 원래 글·'메시지 수정' 표시", page.input_value("#chat-input-text") == "저녁 7시에 봐요" and "메시지 수정" in page.inner_text("#reply-preview-bar"))
+        page.fill("#chat-input-text", "저녁 8시에 봐요"); page.evaluate("sendTextMessage()"); page.wait_for_timeout(400)
+        dump = page.evaluate("__fakeDump()")
+        m = dump["messages"]["-Room0001"][mine]
+        check("수정 저장(새 메시지 안 생김, 수정 시각)", m["text"] == "저녁 8시에 봐요" and m.get("editedAt") and len([x for x in dump["messages"]["-Room0001"].values() if "봐요" in str(x.get("text"))]) == 1)
+        check("말풍선에 '수정됨'·방 목록 미리보기도 바뀜", "수정됨" in page.inner_text(f"#msg-{mine}") and dump["rooms"]["-Room0001"]["lastMessage"] == "저녁 8시에 봐요")
+        check("수정 후 입력칸·표시 줄 정리", page.input_value("#chat-input-text") == "" and not page.is_visible("#reply-preview-bar"))
+        page.dispatch_event("#msg--A0090 .bubble", "contextmenu")
+        check("24시간 지난 글은 수정 없음", page.locator("#msg-action-sheet .sheet-btn[data-act=edit]").count() == 0)
+        page.evaluate("closeMessageActions()")
+        page.dispatch_event("#msg--A0002 .bubble", "contextmenu")
+        check("남의 글은 수정 없음(전달은 있음)", page.locator("#msg-action-sheet .sheet-btn[data-act=edit]").count() == 0 and page.locator("#msg-action-sheet .sheet-btn[data-act=forward]").count() == 1)
+        page.evaluate("closeMessageActions()")
+        send(page, "여기 보세요 https://example.com/a?b=1&c=2. 그리고 javascript:alert(1) <b>굵게</b>"); page.wait_for_timeout(300)
+        link = page.locator("#msg-box a.msg-link").last
+        check("주소는 눌러서 열리는 링크(새 창)", link.get_attribute("href") == "https://example.com/a?b=1&c=2" and link.get_attribute("target") == "_blank"
+              and "noopener" in (link.get_attribute("rel") or ""))
+        check("javascript:·태그는 링크·코드가 안 됨", page.locator("#msg-box a.msg-link").count() == 1 and "<b>굵게</b>" in page.inner_text("#msg-box"))
+        page.dispatch_event("#msg--A0002 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=forward]"); page.wait_for_timeout(200)
+        check("전달: 내가 있는 다른 방 목록", page.is_visible("#forward-sheet") and page.locator("#forward-sheet .forward-list .sheet-btn").count() == 1
+              and "가짜 둘째방" in page.inner_text("#forward-sheet"))
+        page.click("#forward-sheet .forward-list .sheet-btn"); page.wait_for_timeout(400)
+        dump = page.evaluate("__fakeDump()")
+        fw = [x for x in dump["messages"]["-Room0002"].values() if x.get("forwarded")]
+        check("전달됨: 내 이름으로 같은 글, 방 목록 갱신, 안내", len(fw) == 1 and fw[0]["text"] == "안녕" and fw[0]["senderId"] == "tester1"
+              and dump["rooms"]["-Room0002"]["lastMessage"] == "안녕" and "전달했어요" in page.inner_text("#wm-toast"))
+        page.set_input_files("#chat-image-input", [make_png(page, "f.png", 40, 40)]); page.wait_for_timeout(800)
+        img = [k for k, x in page.evaluate("__fakeDump()")["messages"]["-Room0001"].items() if x.get("type") == "image"][0]
+        page.dispatch_event(f"#msg-{img} img", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=forward]")
+        page.click("#forward-sheet .forward-list .sheet-btn"); page.wait_for_timeout(400)
+        fw = [x for x in page.evaluate("__fakeDump()")["messages"]["-Room0002"].values() if x.get("type") == "image"]
+        check("사진도 전달", len(fw) == 1 and fw[0]["imageUrl"].startswith("data:image/"))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        db, acc = linked_seed(); db = two_rooms(db)
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester1"); enter_room(page)
+        send(page, "잠근 뒤 글"); page.wait_for_timeout(300)
+        mine = [k for k, m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].items() if m.get("text") == "잠근 뒤 글"][0]
+        page.dispatch_event(f"#msg-{mine} .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=edit]")
+        page.fill("#chat-input-text", "잠근 뒤 고친 글"); page.evaluate("sendTextMessage()"); page.wait_for_timeout(400)
+        check("잠근 뒤: 내 글 수정 됨", page.evaluate("__fakeDump()")["messages"]["-Room0001"][mine]["text"] == "잠근 뒤 고친 글" and not page.evaluate("window.__fakeStats.denied"))
+        page.dispatch_event("#msg--A0002 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=forward]")
+        page.click("#forward-sheet .forward-list .sheet-btn"); page.wait_for_timeout(400)
+        check("잠근 뒤: 전달 됨", any(x.get("forwarded") for x in page.evaluate("__fakeDump()")["messages"]["-Room0002"].values()) and not page.evaluate("window.__fakeStats.denied"))
+        check("잠근 뒤: 남의 글은 못 고침", attempt(page, "await database.ref('messages/-Room0001/-A0002').update({text: '바꿈'})") == "PERMISSION_DENIED")
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

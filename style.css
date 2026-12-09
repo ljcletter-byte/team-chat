@@ -845,14 +845,14 @@ button.msg-unread:hover { text-decoration: underline; }
 
 /* 기념일·다가오는 일정 */
 .event-banner { display: flex; align-items: center; gap: .5rem; margin: .5rem .625rem 0; padding: .5rem .875rem; border-radius: 14px; background: var(--accent-soft); color: var(--accent-text); font-size: .875rem; cursor: pointer; flex-shrink: 0; }
-.event-banner.today { background: var(--accent); color: #fff; }
+.event-banner.today { background: var(--accent); color: var(--on-accent); }
 .event-banner .event-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .event-banner .event-more { opacity: .8; font-size: .8125rem; }
 .sched-yearly { display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--text-sub); cursor: pointer; }
 .sched-yearly input { width: 1.125rem; height: 1.125rem; accent-color: var(--accent); }
 .sched-dday { font-size: .8125rem; font-weight: 700; color: var(--accent-text); white-space: nowrap; }
 .sched-item.today { border-color: var(--accent); }
-.sched-item.today .sched-dday { color: #fff; background: var(--accent); padding: .125rem .5rem; border-radius: 999px; }
+.sched-item.today .sched-dday { color: var(--on-accent); background: var(--accent); padding: .125rem .5rem; border-radius: 999px; }
 .sched-item.past { opacity: .55; }
 .sched-item.past .sched-dday { color: var(--text-muted); font-weight: 600; }
 .room-event { color: var(--accent-text); font-weight: 700; }

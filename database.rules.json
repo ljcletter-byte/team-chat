@@ -58,7 +58,7 @@
     },
     "messages": {
       "$roomId": {
-        ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && ((root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin')) || root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists())",
+        ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (((root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin')) && root.child('rooms').child($roomId).child('isSelf').val() !== true) || root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists())",
         ".write": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && ((root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin')) || (!newData.exists() && root.child('rooms').child($roomId).child('createdBy').val() === root.child('authUsers').child(auth.uid).val()))",
         "$msgId": {
           ".write": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists() || newData.parent().parent().parent().child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists()) && ((!data.exists() && (newData.child('senderId').val() === root.child('authUsers').child(auth.uid).val() || newData.child('senderId').val() === 'system')) || (data.exists() && newData.exists() && data.child('senderId').val() === root.child('authUsers').child(auth.uid).val() && newData.child('senderId').val() === data.child('senderId').val()))",
@@ -98,6 +98,14 @@
       ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid",
       "$userId": {
         ".write": "(auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))) || (auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length < 250000)))"
+      }
+    },
+    "memos": {
+      "$userId": {
+        ".read": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid",
+        "$memoId": {
+          ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.child('text').isString() && newData.child('text').val().length <= 5000 && newData.child('updatedAt').isNumber() && newData.child('createdAt').isNumber()))"
+        }
       }
     }
   }

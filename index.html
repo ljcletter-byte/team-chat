@@ -100,7 +100,19 @@
                     <div id="friends-list" class="scroll-list"></div>
                 </div>
 
-                <!-- 탭 3: 설정 -->
+                <!-- 탭 3: 메모 (나만 보는 메모) -->
+                <div id="panel-memo" class="tab-panel">
+                    <div class="memo-tools">
+                        <div class="search-box">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            <input type="search" id="memo-search-input" placeholder="메모 검색" oninput="renderMemoList()">
+                        </div>
+                        <button class="btn btn-primary btn-sm" id="memo-new-btn" onclick="openMemoEditor()"><i class="fa-solid fa-plus"></i> 새 메모</button>
+                    </div>
+                    <div id="memo-list" class="scroll-list"></div>
+                </div>
+
+                <!-- 탭 4: 설정 -->
                 <div id="panel-settings" class="tab-panel">
                     <div class="settings">
                         <button class="me-card" id="settings-me-card" onclick="openProfileEditor()" aria-label="프로필 편집">
@@ -164,6 +176,7 @@
                 <nav class="tabbar">
                     <button id="tab-btn-chats" class="tab-btn active" onclick="switchSidebarTab('chats')"><i class="fa-solid fa-comment"></i>대화</button>
                     <button id="tab-btn-friends" class="tab-btn" onclick="switchSidebarTab('friends')"><i class="fa-solid fa-user-group"></i>가족</button>
+                    <button id="tab-btn-memo" class="tab-btn" onclick="switchSidebarTab('memo')"><i class="fa-solid fa-note-sticky"></i>메모</button>
                     <button id="tab-btn-settings" class="tab-btn" onclick="switchSidebarTab('settings')"><i class="fa-solid fa-gear"></i>설정</button>
                 </nav>
             </div>
@@ -232,6 +245,7 @@
                     <div id="plus-panel" class="plus-panel hidden" role="menu">
                         <label for="chat-image-input" class="plus-item" onclick="closePlusPanel()"><span class="plus-ic"><i class="fa-regular fa-images"></i></span>앨범</label>
                         <label for="chat-camera-input" class="plus-item" onclick="closePlusPanel()"><span class="plus-ic"><i class="fa-solid fa-camera"></i></span>카메라</label>
+                        <label for="chat-file-input" class="plus-item" onclick="closePlusPanel()"><span class="plus-ic"><i class="fa-solid fa-paperclip"></i></span>파일</label>
                         <button class="plus-item" id="send-location-btn" onclick="closePlusPanel(); sendLocationMessage()"><span class="plus-ic"><i class="fa-solid fa-location-dot"></i></span>위치</button>
                         <button class="plus-item" onclick="closePlusPanel(); openPollCreator()"><span class="plus-ic"><i class="fa-solid fa-square-poll-horizontal"></i></span>투표</button>
                         <button class="plus-item" onclick="closePlusPanel(); toggleScheduleModal()"><span class="plus-ic"><i class="fa-regular fa-calendar"></i></span>일정</button>
@@ -242,6 +256,7 @@
                     <div class="chat-input-area">
                         <button class="icon-btn" id="plus-btn" onclick="togglePlusPanel()" aria-label="더 보내기 (사진·위치·투표·일정·공지)" title="더 보내기"><i class="fa-solid fa-plus"></i></button>
                         <input type="file" id="chat-image-input" accept="image/*" multiple style="display:none;" onchange="sendImageMessage(this)">
+                        <input type="file" id="chat-file-input" multiple style="display:none;" onchange="sendFileMessage(this)">
                         <input type="file" id="chat-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="sendImageMessage(this)">
                         <div class="input-wrap">
                             <input type="text" id="chat-input-text" placeholder="메시지 입력" enterkeyhint="send" autocomplete="off" onkeypress="if(event.key === 'Enter') sendTextMessage()" onfocus="closeStickerPanel()">
@@ -327,6 +342,21 @@
                 <button class="btn btn-secondary" onclick="toggleFindAccountModal()">닫기</button>
                 <button class="btn btn-primary" onclick="handlePasswordReset()">새 비밀번호 정하기</button>
             </div>
+        </div>
+    </div>
+
+    <!-- 메모 쓰기 -->
+    <div id="memo-modal" class="modal-overlay" style="display:none;">
+        <div class="modal-card wide memo-card">
+            <div class="modal-head">
+                <button class="icon-btn" onclick="closeMemoEditor()" aria-label="저장하고 닫기" title="저장하고 닫기"><i class="fa-solid fa-chevron-left"></i></button>
+                <span id="memo-modal-date" class="memo-modal-date"></span>
+                <button id="memo-pin-btn" class="icon-btn" onclick="toggleMemoPin()" aria-label="맨 위에 고정" title="맨 위에 고정"><i class="fa-solid fa-thumbtack"></i></button>
+                <button id="memo-delete-btn" class="icon-btn" onclick="deleteMemo()" aria-label="메모 지우기" title="지우기"><i class="fa-regular fa-trash-can"></i></button>
+            </div>
+            <textarea id="memo-input" class="memo-input" maxlength="5000" placeholder="메모를 적어 보세요. 첫 줄이 제목이 돼요." oninput="updateMemoCount()"></textarea>
+            <div class="memo-foot"><span><i class="fa-solid fa-lock"></i> 나만 볼 수 있어요 · 닫으면 저장돼요</span><span id="memo-count"></span></div>
+            <button class="btn btn-primary" style="width:100%;margin-top:.5rem" onclick="closeMemoEditor()">저장</button>
         </div>
     </div>
 

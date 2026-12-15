@@ -287,7 +287,7 @@ function switchSidebarTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.remove('active'));
 
-    const titles = { chats: '대화', friends: peopleTabLabel(), settings: '설정' };
+    const titles = { chats: '대화', friends: peopleTabLabel(), memo: '메모', settings: '설정' };
     const name = titles[tabName] ? tabName : 'chats';
     document.getElementById(`tab-btn-${name}`)?.classList.add('active');
     document.getElementById(`panel-${name}`)?.classList.add('active');
@@ -298,6 +298,7 @@ function switchSidebarTab(tabName) {
 
     if (name === 'chats') loadChatRooms();
     else if (name === 'friends') loadFriendsList();
+    else if (name === 'memo') { startMemoListener(); renderMemoList(); }
     else updateSettingsPanel();
 }
 
@@ -578,8 +579,9 @@ function openProfileView(uid) {
     stEl.style.display = st ? 'block' : 'none';
     const isMe = !!(currentUser && uid === currentUser.id);
     const chatBtn = document.getElementById('profile-view-chat');
-    chatBtn.style.display = isMe ? 'none' : 'inline-flex';
-    chatBtn.onclick = () => { closeProfileView(); startDirectChat(uid, name); };
+    chatBtn.style.display = 'inline-flex';
+    chatBtn.innerHTML = isMe ? '<i class="fa-regular fa-comment"></i> 나와의 채팅' : '<i class="fa-regular fa-comment"></i> 1:1 대화';
+    chatBtn.onclick = () => { closeProfileView(); if (isMe) openSelfChat(); else startDirectChat(uid, name); };
     const editBtn = document.getElementById('profile-view-edit');
     if (editBtn) editBtn.style.display = isMe ? 'inline-flex' : 'none';
     const bd = document.getElementById('profile-view-bday');
@@ -1057,6 +1059,7 @@ function handleLogout() {
     database.ref('rooms').off();
     stopUsersListener();
     stopRoomLiveListener();
+    stopMemoListener();
     roomsListener = null;
     unreadCache = {};
     currentUser = null;
@@ -1196,7 +1199,8 @@ function loadFriendsList() {
             const myStatus = getUserStatus(currentUser.id) || currentUser.status || '';
             meRow.innerHTML = `${avatarHtml(currentUser.id, currentUser.name, 'avatar-lg', false)}
                 <div class="person-body"><div class="person-name">${escapeHtml(currentUser.name || '')}</div>
-                <div class="person-id person-status ${myStatus ? 'has-status' : ''}" data-uid="${escapeHtml(currentUser.id)}">${escapeHtml(myStatus)}</div></div>`;
+                <div class="person-id person-status ${myStatus ? 'has-status' : ''}" data-uid="${escapeHtml(currentUser.id)}">${escapeHtml(myStatus)}</div></div>
+                <button class="btn btn-soft btn-sm self-chat-btn" onclick="event.stopPropagation(); openSelfChat()"><i class="fa-regular fa-comment"></i> 나와의 채팅</button>`;
             listEl.appendChild(meRow);
         }
 
@@ -1262,8 +1266,235 @@ function loadFriendsList() {
     });
 }
 
+// ==========================================
+// 🗒️ 메모 (memos/{내 아이디}/{메모ID} = {text(5000자), createdAt, updatedAt, pinned}) — 나만 읽고 쓸 수 있음
+// ==========================================
+const MEMO_MAX = 5000;
+let memoCache = {};
+let memoListener = null;
+let memoLoaded = false;
+let editingMemoId = null;
+let memoOriginal = '';
+
+function startMemoListener() {
+    if (memoListener || !currentUser) return;
+    const ref = database.ref(`memos/${currentUser.id}`);
+    memoListener = ref.on('value', (snap) => {
+        memoCache = snap.val() || {};
+        memoLoaded = true;
+        renderMemoList();
+    }, (err) => {
+        console.error('메모 불러오기 실패:', err);
+        memoLoaded = true;
+        const list = document.getElementById('memo-list');
+        if (list) list.innerHTML = '<div class="empty"><i class="fa-regular fa-note-sticky"></i><strong>메모를 불러오지 못했어요</strong><span>관리자가 새 보안 규칙을 게시해야 메모를 쓸 수 있어요.</span></div>';
+    });
+}
+function stopMemoListener() {
+    if (memoListener && currentUser) database.ref(`memos/${currentUser.id}`).off('value', memoListener);
+    memoListener = null;
+    memoCache = {};
+    memoLoaded = false;
+}
+
+function memoTitle(text) {
+    const first = String(text || '').split('\n').find(l => l.trim()) || '빈 메모';
+    return first.trim().slice(0, 60);
+}
+function memoBody(text) {
+    const lines = String(text || '').split('\n').filter(l => l.trim());
+    return lines.slice(1).join(' ').slice(0, 120);
+}
+function formatMemoDate(ts) {
+    if (!ts) return '';
+    const d = new Date(ts), now = new Date();
+    if (d.toDateString() === now.toDateString()) return formatTime(ts);
+    return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}월 ${d.getDate()}일` : `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
+}
+
+function renderMemoList() {
+    const list = document.getElementById('memo-list');
+    if (!list) return;
+    const q = (document.getElementById('memo-search-input')?.value || '').trim().toLowerCase();
+    const items = Object.keys(memoCache)
+        .map(id => ({ id, m: memoCache[id] || {} }))
+        .filter(x => typeof x.m.text === 'string')
+        .filter(x => !q || x.m.text.toLowerCase().includes(q))
+        .sort((a, b) => ((b.m.pinned === true) - (a.m.pinned === true)) || ((b.m.updatedAt || 0) - (a.m.updatedAt || 0)));
+    if (!memoLoaded) { list.innerHTML = ''; return; }
+    if (!items.length) {
+        list.innerHTML = q
+            ? '<div class="empty"><i class="fa-solid fa-magnifying-glass"></i><strong>찾는 메모가 없어요</strong></div>'
+            : '<div class="empty"><i class="fa-regular fa-note-sticky"></i><strong>아직 메모가 없어요</strong><span>"새 메모"를 눌러 적어 보세요. 나만 볼 수 있어요.</span></div>';
+        return;
+    }
+    list.innerHTML = '';
+    items.forEach(({ id, m }) => {
+        const row = document.createElement('button');
+        row.className = 'memo-item';
+        row.dataset.memoId = id;
+        row.innerHTML = `<div class="memo-title">${m.pinned === true ? '<i class="fa-solid fa-thumbtack"></i> ' : ''}<span></span></div>
+            <div class="memo-sub"><span class="memo-date"></span><span class="memo-preview"></span></div>`;
+        row.querySelector('.memo-title span').innerText = memoTitle(m.text);
+        row.querySelector('.memo-date').innerText = formatMemoDate(m.updatedAt);
+        row.querySelector('.memo-preview').innerText = memoBody(m.text);
+        row.onclick = () => openMemoEditor(id);
+        list.appendChild(row);
+    });
+}
+
+function openMemoEditor(memoId, prefill) {
+    const modal = document.getElementById('memo-modal');
+    const input = document.getElementById('memo-input');
+    if (!modal || !input) return;
+    editingMemoId = memoId || null;
+    const m = memoId ? (memoCache[memoId] || {}) : null;
+    memoOriginal = m ? String(m.text || '') : '';
+    input.value = m ? memoOriginal : String(prefill || '').slice(0, MEMO_MAX);
+    document.getElementById('memo-delete-btn').style.display = memoId ? 'inline-flex' : 'none';
+    const pinBtn = document.getElementById('memo-pin-btn');
+    pinBtn.style.display = memoId ? 'inline-flex' : 'none';
+    pinBtn.classList.toggle('active', !!(m && m.pinned === true));
+    pinBtn.setAttribute('aria-label', m && m.pinned === true ? '고정 해제' : '맨 위에 고정');
+    document.getElementById('memo-modal-date').innerText = m && m.updatedAt ? `${formatMemoDate(m.updatedAt)} 수정` : '새 메모';
+    updateMemoCount();
+    modal.style.display = 'flex';
+    if (!memoId) setTimeout(() => input.focus(), 50);
+}
+function updateMemoCount() {
+    const input = document.getElementById('memo-input');
+    const el = document.getElementById('memo-count');
+    if (input && el) el.innerText = `${input.value.length} / ${MEMO_MAX}`;
+}
+
+// 닫을 때 자동 저장(바뀐 것이 있을 때만). 빈 새 메모는 저장하지 않음.
+async function closeMemoEditor() {
+    const modal = document.getElementById('memo-modal');
+    const input = document.getElementById('memo-input');
+    if (!modal || !input || !currentUser) return;
+    const text = input.value.replace(/\s+$/, '').slice(0, MEMO_MAX);
+    const now = Date.now();
+    try {
+        if (editingMemoId) {
+            if (text !== memoOriginal) {
+                if (!text.trim()) {
+                    if (confirm('내용이 비었어요. 이 메모를 지울까요?')) await database.ref(`memos/${currentUser.id}/${editingMemoId}`).remove();
+                    else return;
+                } else {
+                    const cur = memoCache[editingMemoId] || {};
+                    await database.ref(`memos/${currentUser.id}/${editingMemoId}`).set({ text, createdAt: cur.createdAt || now, updatedAt: now, pinned: cur.pinned === true });
+                }
+            }
+        } else if (text.trim()) {
+            await database.ref(`memos/${currentUser.id}`).push({ text, createdAt: now, updatedAt: now, pinned: false });
+        }
+    } catch (e) {
+        console.error('메모 저장 실패:', e);
+        return alert('메모를 저장하지 못했습니다. (관리자가 새 보안 규칙을 게시했는지 확인해 주세요)');
+    }
+    modal.style.display = 'none';
+    editingMemoId = null;
+}
+
+async function deleteMemo() {
+    if (!editingMemoId || !currentUser || !confirm('이 메모를 지울까요?')) return;
+    try {
+        await database.ref(`memos/${currentUser.id}/${editingMemoId}`).remove();
+        document.getElementById('memo-modal').style.display = 'none';
+        editingMemoId = null;
+    } catch (e) {
+        console.error('메모 삭제 실패:', e);
+        alert('메모를 지우지 못했습니다.');
+    }
+}
+
+async function toggleMemoPin() {
+    if (!editingMemoId || !currentUser) return;
+    const cur = memoCache[editingMemoId] || {};
+    const pinned = cur.pinned !== true;
+    try {
+        await database.ref(`memos/${currentUser.id}/${editingMemoId}`).set({ text: String(cur.text || ''), createdAt: cur.createdAt || Date.now(), updatedAt: cur.updatedAt || Date.now(), pinned });
+        const btn = document.getElementById('memo-pin-btn');
+        btn.classList.toggle('active', pinned);
+        showToast(pinned ? '맨 위에 고정했어요.' : '고정을 풀었어요.');
+    } catch (e) {
+        console.error('메모 고정 실패:', e);
+    }
+}
+
+async function saveMessageToMemo(msgId) {
+    const info = renderedMessages[msgId];
+    if (!info || !info.memoText || !currentUser) return;
+    const roomTitle = document.getElementById('chat-room-title')?.innerText || '';
+    const ts = info.timestamp ? new Date(info.timestamp) : new Date();
+    const text = `${info.memoText}\n\n— ${info.senderName}, ${ts.getMonth() + 1}월 ${ts.getDate()}일${roomTitle ? ` (${roomTitle})` : ''}`.slice(0, MEMO_MAX);
+    const now = Date.now();
+    try {
+        await database.ref(`memos/${currentUser.id}`).push({ text, createdAt: now, updatedAt: now, pinned: false });
+        showToast('메모에 저장했어요.');
+    } catch (e) {
+        console.error('메모 저장 실패:', e);
+        alert('메모를 저장하지 못했습니다. (관리자가 새 보안 규칙을 게시했는지 확인해 주세요)');
+    }
+}
+
+// 📝 나와의 채팅(rooms/{방}.isSelf = true, 사람은 나 하나).
+// 방 정보(rooms)는 회원 누구나 읽을 수 있으므로, 나와의 채팅의 방 미리보기에는 글 내용을 적지 않습니다.
+const SELF_PREVIEW = '📝 나에게 보낸 메시지';
+function isSelfRoom(roomId) {
+    if (!roomId) return false;
+    if (roomId === currentRoomId && currentRoomData) return currentRoomData.isSelf === true;
+    const it = roomListCache.find(r => r.roomId === roomId);
+    return !!(it && it.room.isSelf === true);
+}
+function roomPreview(roomId, text) {
+    return isSelfRoom(roomId) ? SELF_PREVIEW : text;
+}
+function findSelfRoomId(roomsObj) {
+    if (!currentUser) return null;
+    if (roomsObj) {
+        const k = Object.keys(roomsObj).find(id => { const r = roomsObj[id] || {}; return r.isSelf === true && r.createdBy === currentUser.id && r.members && r.members[currentUser.id]; });
+        return k || null;
+    }
+    const it = roomListCache.find(r => r.room.isSelf === true && r.room.createdBy === currentUser.id);
+    return it ? it.roomId : null;
+}
+async function ensureSelfRoom() {
+    if (!currentUser) return null;
+    let id = findSelfRoomId();
+    if (!id) {
+        const snap = await database.ref('rooms').once('value');
+        id = findSelfRoomId(snap.val() || {});
+    }
+    if (id) return id;
+    const now = Date.now();
+    const ref = database.ref('rooms').push();
+    await ref.set({
+        title: '나와의 채팅',
+        createdBy: currentUser.id,
+        createdAt: now,
+        lastMessage: '나와의 채팅이 만들어졌어요.',
+        lastTimestamp: now,
+        isSelf: true,
+        members: { [currentUser.id]: true },
+        membersInfo: { [currentUser.id]: currentUser.name },
+        membersJoinedAt: { [currentUser.id]: now }
+    });
+    return ref.key;
+}
+async function openSelfChat() {
+    try {
+        const id = await ensureSelfRoom();
+        if (id) enterChatRoom(id, '나와의 채팅');
+    } catch (e) {
+        console.error('나와의 채팅 열기 실패:', e);
+        alert('나와의 채팅을 열지 못했습니다.');
+    }
+}
+
 async function startDirectChat(targetId, targetName) {
     if (!currentUser) return;
+    if (targetId === currentUser.id) return openSelfChat();
 
     try {
         const snapshot = await database.ref('rooms').once('value');
@@ -1394,6 +1625,7 @@ async function enterChatRoom(roomId, roomTitle) {
             currentRoomMembersJoinedAt = room.membersJoinedAt || {}; // 🛠️ [수정] 대화방 멤버별 입장 시각 불러오기
 
             if (room.createdBy === currentUser.id) isOwner = true;
+            if (room.isSelf === true) displayTitle = '나와의 채팅';
             if (room.isDirect && room.membersInfo) {
                 const partnerId = Object.keys(room.membersInfo).find(id => id !== currentUser.id);
                 if (partnerId) displayTitle = room.membersInfo[partnerId];
@@ -1406,7 +1638,8 @@ async function enterChatRoom(roomId, roomTitle) {
         const memberCount = Object.keys(currentRoomMembers || {}).length;
         const partnerUid = Object.keys(currentRoomMembers || {}).find(id => currentUser && id !== currentUser.id);
         const partnerStatus = (memberCount === 2 && partnerUid) ? getUserStatus(partnerUid) : '';
-        if (subEl) subEl.innerText = partnerStatus || (memberCount ? `${memberCount}명` : '');
+        const selfRoom = !!(roomSnap.exists() && roomSnap.val().isSelf === true);
+        if (subEl) subEl.innerText = selfRoom ? '나만 보는 대화방 · 메모·사진·파일 보관' : (partnerStatus || (memberCount ? `${memberCount}명` : ''));
 
         const headerActions = document.getElementById('chat-header-actions');
         if (headerActions) {
@@ -1418,7 +1651,7 @@ async function enterChatRoom(roomId, roomTitle) {
                 <button class="icon-btn" onclick="toggleScheduleModal()" aria-label="일정" title="일정"><i class="fa-regular fa-calendar"></i></button>
                 <button class="icon-btn" onclick="toggleChatMenu(event)" aria-label="메뉴" title="메뉴"><i class="fa-solid fa-ellipsis"></i></button>
                 <div id="chat-menu" class="menu hidden" role="menu">
-                    <button class="menu-item" onclick="closeChatMenu(); toggleInviteMemberModal()"><i class="fa-solid fa-user-plus"></i>대화상대 초대</button>
+                    ${selfRoom ? '' : '<button class="menu-item" onclick="closeChatMenu(); toggleInviteMemberModal()"><i class="fa-solid fa-user-plus"></i>대화상대 초대</button>'}
                     <button class="menu-item" onclick="closeChatMenu(); openNoticeEditor()"><i class="fa-solid fa-bullhorn"></i>공지 쓰기</button>
                     <button class="menu-item" onclick="closeChatMenu(); openPollCreator()"><i class="fa-solid fa-square-poll-horizontal"></i>투표 만들기</button>
                     <button class="menu-item" onclick="closeChatMenu(); openMessageSearch()"><i class="fa-solid fa-magnifying-glass"></i>대화 검색</button>
@@ -1651,14 +1884,14 @@ function listenMessages(roomId) {
             } else if (!replyQuoteHtml && emojiOnlyCount(msg.text) > 0) {
                 contentHtml = renderBigEmoji(msg.text);
             } else if (msg.type === 'file') {
-                const fileHref = safeUrl(msg.fileData, false);
-                const fileLinkHtml = fileHref
-                    ? `<a href="${escapeHtml(fileHref)}" download="${escapeHtml(msg.fileName || 'file')}">내려받기</a>`
-                    : `<span class="muted">파일을 열 수 없습니다</span>`;
+                const ok = typeof msg.fileData === 'string' && msg.fileData.startsWith('data:');
+                if (ok) fileStore[msgId] = { data: msg.fileData, name: msg.fileName || 'file' };
                 contentHtml = `
                     <div class="bubble bubble-target tail msg-file">
-                        <i class="fa-regular fa-file-lines"></i>
-                        <div><div class="file-name">${escapeHtml(msg.fileName || 'file')}</div>${fileLinkHtml}</div>
+                        <span class="file-ic"><i class="fa-solid ${fileIconClass(msg.fileName)}"></i></span>
+                        <div class="file-info"><div class="file-name">${escapeHtml(msg.fileName || 'file')}</div>
+                        <div class="file-size">${escapeHtml(formatBytes(msg.fileSize))}</div></div>
+                        ${ok ? `<button class="file-dl" onclick="downloadFileMessage(${jsArg(msgId)})" aria-label="파일 내려받기" title="내려받기"><i class="fa-solid fa-download"></i></button>` : '<span class="muted">열 수 없음</span>'}
                     </div>`;
             } else {
                 contentHtml = `<div class="bubble bubble-target tail">${replyQuoteHtml}<div class="bubble-text">${linkifyText(msg.text || msg.content || '')}</div></div>`;
@@ -1677,7 +1910,8 @@ function listenMessages(roomId) {
                 isMe,
                 isDeleted: !!msg.isDeleted,
                 editable: isMe && !msg.isDeleted && !msg.type && typeof msg.text === 'string' && (Date.now() - (msg.timestamp || 0)) < EDIT_WINDOW_MS,
-                forwardable: !msg.isDeleted && !isSystem && (!msg.type || ['image', 'location', 'sticker'].includes(msg.type))
+                forwardable: !msg.isDeleted && !isSystem && (!msg.type || ['image', 'location', 'sticker', 'file'].includes(msg.type)),
+                memoText: (!msg.isDeleted && !isSystem && !msg.type && typeof msg.text === 'string') ? msg.text : ''
             };
 
             const showName = !isMe && !sameSenderAsPrev;
@@ -2201,7 +2435,7 @@ async function createPoll() {
             closed: false,
             timestamp: now
         });
-        await database.ref(`rooms/${roomId}`).update({ lastMessage: `📊 투표: ${question}`, lastTimestamp: now });
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: roomPreview(roomId, `📊 투표: ${question}`), lastTimestamp: now });
         closePollCreator();
     } catch (e) {
         console.error('투표 만들기 실패:', e);
@@ -2381,6 +2615,7 @@ function openMessageActions(msgId) {
             <button class="sheet-btn" data-act="readers"><i class="fa-regular fa-eye"></i>읽은 사람</button>
             ${info.text ? '<button class="sheet-btn" data-act="copy"><i class="fa-regular fa-copy"></i>복사</button>' : ''}
             ${info.forwardable ? '<button class="sheet-btn" data-act="forward"><i class="fa-solid fa-share"></i>전달</button>' : ''}
+            ${info.memoText ? '<button class="sheet-btn" data-act="memo"><i class="fa-regular fa-note-sticky"></i>메모에 저장</button>' : ''}
             ${info.editable ? '<button class="sheet-btn" data-act="edit"><i class="fa-solid fa-pen"></i>수정</button>' : ''}
             ${info.noticeText ? '<button class="sheet-btn" data-act="notice"><i class="fa-solid fa-bullhorn"></i>공지로 올리기</button>' : ''}
             ${info.pollNotice ? '<button class="sheet-btn" data-act="notice"><i class="fa-solid fa-bullhorn"></i>공지로 올리기</button>' : ''}
@@ -2417,11 +2652,15 @@ function handleMessageAction(act) {
     } else if (act === 'delete') deleteMessage(msgId);
     else if (act === 'edit') setEditTarget(msgId, info.text);
     else if (act === 'forward') openForwardPicker(msgId);
+    else if (act === 'memo') saveMessageToMemo(msgId);
 }
 
 // ↪️ 메시지 전달: 내가 들어가 있는 다른 방 고르기 → 내 이름으로 같은 내용을 보냄
 function openForwardPicker(msgId) {
-    const rooms = roomListCache.filter(r => r.isJoined && r.roomId !== currentRoomId);
+    const rooms = roomListCache.filter(r => r.isJoined && r.roomId !== currentRoomId)
+        .sort((a, b) => (b.room.isSelf === true) - (a.room.isSelf === true));
+    const needSelf = !isSelfRoom(currentRoomId) && !rooms.some(r => r.room.isSelf === true);
+    if (needSelf) rooms.unshift({ roomId: '__self__', room: { isSelf: true }, isJoined: true });
     let sheet = document.getElementById('forward-sheet');
     if (!sheet) {
         sheet = document.createElement('div');
@@ -2431,6 +2670,7 @@ function openForwardPicker(msgId) {
         document.body.appendChild(sheet);
     }
     const nameOf = (r) => {
+        if (r.room.isSelf === true) return '나와의 채팅';
         if (r.room.isDirect && r.room.membersInfo && currentUser) {
             const pid = Object.keys(r.room.membersInfo).find(id => id !== currentUser.id);
             if (pid) return String(r.room.membersInfo[pid] || '대화방');
@@ -2442,7 +2682,15 @@ function openForwardPicker(msgId) {
         <button class="sheet-btn cancel" data-act="cancel">닫기</button></div>`;
     sheet.querySelectorAll('.forward-list .sheet-btn').forEach((btn, i) => {
         btn.querySelector('span').innerText = nameOf(rooms[i]);
-        btn.addEventListener('click', () => { sheet.style.display = 'none'; forwardMessage(msgId, rooms[i].roomId, nameOf(rooms[i])); });
+        btn.addEventListener('click', async () => {
+            sheet.style.display = 'none';
+            let target = rooms[i].roomId;
+            if (target === '__self__') {
+                try { target = await ensureSelfRoom(); } catch (e) { console.error(e); target = null; }
+                if (!target) return alert('나와의 채팅을 만들지 못했습니다.');
+            }
+            forwardMessage(msgId, target, nameOf(rooms[i]));
+        });
     });
     sheet.querySelector('.cancel').addEventListener('click', () => { sheet.style.display = 'none'; });
     sheet.style.display = 'flex';
@@ -2465,11 +2713,14 @@ async function forwardMessage(msgId, targetRoomId, targetName) {
             const p = validLatLng(msg);
             if (!p) return;
             Object.assign(out, { type: 'location', lat: p.lat, lng: p.lng }); last = '📍 위치를 보냈습니다.';
+        } else if (msg.type === 'file' && typeof msg.fileData === 'string' && msg.fileData.startsWith('data:')) {
+            Object.assign(out, { type: 'file', fileName: safeFileName(msg.fileName), fileSize: Number(msg.fileSize) || 0, fileData: msg.fileData });
+            last = `📎 ${safeFileName(msg.fileName)}`;
         } else if (msg.type === 'sticker' && STICKER_CODES.has(msg.sticker)) {
             Object.assign(out, { type: 'sticker', sticker: msg.sticker }); last = '😊 스티커를 보냈습니다.';
         } else return;
         await database.ref(`messages/${targetRoomId}`).push(out);
-        await database.ref(`rooms/${targetRoomId}`).update({ lastMessage: last, lastTimestamp: now });
+        await database.ref(`rooms/${targetRoomId}`).update({ lastMessage: roomPreview(targetRoomId, last), lastTimestamp: now });
         showToast(`'${targetName}'에 전달했어요.`);
     } catch (e) {
         console.error('전달 실패:', e);
@@ -2621,7 +2872,7 @@ async function sendTextMessage() {
         try {
             await database.ref(`messages/${currentRoomId}/${id}`).update({ text, editedAt: Date.now() });
             if (currentRoomData && currentRoomData.lastTimestamp === info.timestamp) {
-                await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: text });
+                await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: roomPreview(currentRoomId, text) });
             }
             editingMsgId = null;
             input.value = '';
@@ -2650,7 +2901,7 @@ async function sendTextMessage() {
         }
 
         await database.ref(`messages/${currentRoomId}`).push(msgPayload);
-        await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: text, lastTimestamp: now });
+        await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: roomPreview(currentRoomId, text), lastTimestamp: now });
 
         input.value = '';
         cancelReply();
@@ -2861,46 +3112,107 @@ function triggerFileUpload() {
     document.getElementById('chat-file-input')?.click();
 }
 
-function sendFileMessage(fileInput) {
+// 📎 파일 보내기: 별도 저장소(Storage)가 없어 메시지 안에 글자(base64)로 넣습니다. 그래서 크기를 작게 제한합니다.
+const FILE_MAX_BYTES = 2 * 1024 * 1024;
+const FILE_MAX_AT_ONCE = 5;
+const fileStore = {}; // 메시지 ID → {data, name} (내려받기용)
+
+function formatBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return `${n}B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)}KB`;
+    return `${(n / 1024 / 1024).toFixed(1)}MB`;
+}
+function fileIconClass(name) {
+    const ext = String(name || '').split('.').pop().toLowerCase();
+    if (ext === 'pdf') return 'fa-file-pdf';
+    if (['doc', 'docx', 'hwp', 'hwpx', 'txt', 'rtf', 'odt'].includes(ext)) return 'fa-file-word';
+    if (['xls', 'xlsx', 'csv', 'ods'].includes(ext)) return 'fa-file-excel';
+    if (['ppt', 'pptx', 'key', 'odp'].includes(ext)) return 'fa-file-powerpoint';
+    if (['zip', '7z', 'rar', 'tar', 'gz'].includes(ext)) return 'fa-file-zipper';
+    if (['mp3', 'm4a', 'wav', 'aac', 'ogg'].includes(ext)) return 'fa-file-audio';
+    if (['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext)) return 'fa-file-video';
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic'].includes(ext)) return 'fa-file-image';
+    return 'fa-file-lines';
+}
+function safeFileName(name) {
+    const n = String(name || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 120);
+    return n || 'file';
+}
+
+// 내려받을 때는 항상 "내려받기 전용"(application/octet-stream)으로 바꿔서, 파일이 브라우저 안에서 열려 실행되지 않게 합니다.
+function downloadFileMessage(msgId) {
+    const f = fileStore[msgId];
+    if (!f) return alert('파일을 열 수 없습니다.');
+    try {
+        const comma = f.data.indexOf(',');
+        if (!f.data.startsWith('data:') || comma < 0 || !/;base64$/i.test(f.data.slice(0, comma))) throw new Error('bad data');
+        const bin = atob(f.data.slice(comma + 1));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = safeFileName(f.name);
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (e) {
+        console.error('파일 내려받기 실패:', e);
+        alert('파일을 열 수 없습니다.');
+    }
+}
+
+async function sendFileMessage(fileInput) {
     const inputEl = (fileInput && fileInput.files) ? fileInput : document.getElementById('chat-file-input');
     if (!inputEl || !inputEl.files || !inputEl.files.length) return;
-
-    const file = inputEl.files[0];
-    if (!file || !currentRoomId || !currentUser) return alert("대화방에 먼저 입장해 주세요.");
-
-    if (file.size > 5 * 1024 * 1024) {
-        alert("파일은 최대 5MB 이하만 전송 가능합니다.");
-        inputEl.value = '';
-        return;
+    if (!currentRoomId || !currentUser) { inputEl.value = ''; return alert("대화방에 먼저 입장해 주세요."); }
+    let files = Array.from(inputEl.files);
+    inputEl.value = '';
+    if (files.length > FILE_MAX_AT_ONCE) {
+        alert(`파일은 한 번에 ${FILE_MAX_AT_ONCE}개까지 보낼 수 있어요. 앞의 ${FILE_MAX_AT_ONCE}개만 보냅니다.`);
+        files = files.slice(0, FILE_MAX_AT_ONCE);
     }
+    const tooBig = files.filter(f => f.size > FILE_MAX_BYTES);
+    files = files.filter(f => f.size <= FILE_MAX_BYTES && f.size > 0);
+    if (tooBig.length) alert(`2MB가 넘는 파일은 보낼 수 없어요.\n(${tooBig.map(f => f.name).join(', ')})\n\n큰 파일은 구글 드라이브 같은 곳에 올리고 링크를 보내 주세요.`);
+    if (!files.length) return;
 
-    const reader = new FileReader();
-    reader.onload = async function (e) {
-        const base64Data = e.target.result;
-        const now = Date.now();
-
-        try {
-            await database.ref(`messages/${currentRoomId}`).push({
-                senderId: currentUser.id,
-                senderName: currentUser.name,
-                type: 'file',
-                fileName: file.name,
-                fileSize: file.size,
-                fileData: base64Data,
-                timestamp: now
-            });
-
-            await database.ref(`rooms/${currentRoomId}`).update({
-                lastMessage: `📁 파일: ${file.name}`,
-                lastTimestamp: now
-            });
-
-            inputEl.value = '';
-        } catch (err) {
-            console.error("파일 전송 실패:", err);
+    const roomId = currentRoomId;
+    const btn = document.getElementById('plus-btn');
+    if (btn) btn.classList.add('busy');
+    let sent = 0, lastName = '', lastTs = 0;
+    try {
+        for (const file of files) {
+            try {
+                const data = await readFileAsDataURL(file);
+                lastTs = Date.now();
+                await database.ref(`messages/${roomId}`).push({
+                    senderId: currentUser.id,
+                    senderName: currentUser.name,
+                    type: 'file',
+                    fileName: safeFileName(file.name),
+                    fileSize: file.size,
+                    fileData: data,
+                    timestamp: lastTs
+                });
+                sent++;
+                lastName = safeFileName(file.name);
+            } catch (err) {
+                console.error("파일 전송 실패:", err);
+            }
         }
-    };
-    reader.readAsDataURL(file);
+        if (sent) {
+            await database.ref(`rooms/${roomId}`).update({
+                lastMessage: roomPreview(roomId, sent > 1 ? `📎 파일 ${sent}개를 보냈습니다.` : `📎 ${lastName}`),
+                lastTimestamp: lastTs
+            });
+        }
+        if (sent < files.length) alert('일부 파일을 보내지 못했습니다.');
+    } finally {
+        if (btn) btn.classList.remove('busy');
+    }
 }
 
 // ==========================================
@@ -3025,6 +3337,7 @@ function loadChatRooms() {
             const isJoined = isMember || isMemberOld;
 
             if (!isSuperAdmin && !isJoined) return null;
+            if (room.isSelf === true && !isJoined) return null; // 남의 "나와의 채팅"은 관리자에게도 보이지 않음
 
             const unreadCount = await getUnreadCount(roomId, room);
             return { roomId, room, unreadCount, isJoined };
@@ -3051,7 +3364,7 @@ function renderRoomList() {
     const chatListEl = document.getElementById('chat-list');
     if (!chatListEl) return;
     const validRooms = roomListCache.filter(({ room, unreadCount }) =>
-        roomFilter === 'all' || (roomFilter === 'unread' && unreadCount > 0) || (roomFilter === 'direct' && room.isDirect) || (roomFilter === 'group' && !room.isDirect));
+        roomFilter === 'all' || (roomFilter === 'unread' && unreadCount > 0) || (roomFilter === 'direct' && (room.isDirect || room.isSelf === true)) || (roomFilter === 'group' && !room.isDirect && room.isSelf !== true));
     const unreadTotal = roomListCache.filter(r => r.unreadCount > 0).length;
     const unreadChip = document.querySelector('#room-filter .chip[data-filter="unread"]');
     if (unreadChip) unreadChip.innerText = unreadTotal ? `안 읽음 ${unreadTotal}` : '안 읽음';
@@ -3076,6 +3389,8 @@ function renderRoomList() {
                 partnerId = Object.keys(room.membersInfo).find(id => id !== currentUser.id) || null;
                 if (partnerId) displayTitle = room.membersInfo[partnerId];
             }
+            const selfRoom = room.isSelf === true;
+            if (selfRoom && currentUser) { displayTitle = '나와의 채팅'; partnerId = currentUser.id; }
 
             const roomDiv = document.createElement('div');
             roomDiv.className = `chat-room-item ${currentRoomId === roomId ? 'active-room' : ''}`;
@@ -3088,7 +3403,7 @@ function renderRoomList() {
                 ${partnerId ? avatarHtml(partnerId, displayTitle, '', false) : `<div class="avatar" style="background:${getUserAvatarColor(roomId)}">${escapeHtml(displayTitle.charAt(0))}</div>`}
                 <div class="room-body">
                     <div class="room-top">
-                        <span class="room-name">${escapeHtml(displayTitle)}${(!room.isDirect && memberCount > 2) ? `<span class="room-count">${memberCount}</span>` : ''}<span class="room-icons">${isPinned ? '<i class="fa-solid fa-thumbtack" title="고정된 방"></i>' : ''}${isMuted ? '<i class="fa-solid fa-bell-slash" title="알림 끈 방"></i>' : ''}${isLocked ? '<i class="fa-solid fa-lock" title="잠긴 방"></i>' : ''}</span>${(isAdminView && !isJoined) ? ' <span class="tag">관리자 보기</span>' : ''}</span>
+                        <span class="room-name">${selfRoom ? '<span class="me-badge">나</span>' : ''}${escapeHtml(displayTitle)}${(!room.isDirect && memberCount > 2) ? `<span class="room-count">${memberCount}</span>` : ''}<span class="room-icons">${isPinned ? '<i class="fa-solid fa-thumbtack" title="고정된 방"></i>' : ''}${isMuted ? '<i class="fa-solid fa-bell-slash" title="알림 끈 방"></i>' : ''}${isLocked ? '<i class="fa-solid fa-lock" title="잠긴 방"></i>' : ''}</span>${(isAdminView && !isJoined) ? ' <span class="tag">관리자 보기</span>' : ''}</span>
                         <span class="room-time">${escapeHtml(formatListTime(room.lastTimestamp))}</span>
                     </div>
                     <div class="room-bottom">

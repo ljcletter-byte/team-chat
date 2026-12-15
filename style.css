@@ -936,3 +936,35 @@ button.msg-unread:hover { text-decoration: underline; }
 .album-tile { position: relative; aspect-ratio: 1; padding: 0; background: var(--fill); overflow: hidden; -webkit-touch-callout: none; }
 .album-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .album-more { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); color: #fff; font-size: 1.25rem; font-weight: 700; }
+
+/* 파일 말풍선 */
+.msg-file { display: flex; align-items: center; gap: .625rem; min-width: 13rem; max-width: 16rem; }
+.msg-row.me .msg-file { background: var(--bubble-other) !important; color: var(--bubble-other-text) !important; }
+.msg-row.me:not(.cont) .msg-file.tail::before { background: var(--bubble-other); }
+.file-ic { width: 2.5rem; height: 2.5rem; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; font-size: 1.125rem; flex-shrink: 0; }
+.file-info { flex: 1; min-width: 0; }
+.file-name { font-weight: 600; font-size: .9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-size { font-size: .75rem; color: var(--text-muted); }
+.file-dl { width: 2.25rem; height: 2.25rem; border-radius: 50%; border: 1px solid var(--border); color: var(--text-sub); flex-shrink: 0; }
+
+/* 나와의 채팅 */
+.me-badge { display: inline-flex; align-items: center; justify-content: center; width: 1.125rem; height: 1.125rem; border-radius: 6px; background: var(--text); color: var(--surface); font-size: .6875rem; font-weight: 700; margin-right: .3rem; vertical-align: 1px; }
+.me-row .self-chat-btn { margin-left: auto; flex-shrink: 0; }
+
+/* 메모 */
+.memo-tools { display: flex; align-items: center; gap: .5rem; padding-right: 1rem; }
+.memo-tools .search-box { flex: 1; min-width: 0; }
+.memo-tools .btn { flex-shrink: 0; }
+.memo-item { display: block; width: 100%; text-align: left; padding: .875rem 1.25rem; border-bottom: 1px solid var(--border); background: none; }
+.memo-item:active { background: var(--fill); }
+.memo-title { font-weight: 700; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memo-title .fa-thumbtack { color: var(--accent); font-size: .8125rem; }
+.memo-sub { display: flex; gap: .5rem; margin-top: .25rem; font-size: .8125rem; color: var(--text-muted); min-width: 0; }
+.memo-date { flex-shrink: 0; color: var(--text-sub); }
+.memo-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memo-card { max-width: 560px; display: flex; flex-direction: column; }
+.memo-card .modal-head { gap: .25rem; }
+.memo-modal-date { flex: 1; font-size: .8125rem; color: var(--text-muted); }
+#memo-pin-btn.active { color: var(--accent); }
+.memo-input { width: 100%; min-height: 50dvh; resize: vertical; border: none; outline: none; background: var(--surface-2); border-radius: 12px; padding: .875rem 1rem; font: inherit; font-size: 1rem; line-height: 1.6; color: var(--text); }
+.memo-foot { display: flex; justify-content: space-between; gap: .5rem; font-size: .75rem; color: var(--text-muted); margin-top: .375rem; }

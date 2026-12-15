@@ -1393,7 +1393,7 @@ def main():
         check("입력칸: ＋ 버튼, 스티커 버튼은 입력칸 안", page.is_visible("#plus-btn") and page.locator(".input-wrap #sticker-btn").count() == 1 and not page.is_visible("#plus-panel"))
         page.click("#plus-btn")
         items = [x.strip() for x in page.locator("#plus-panel .plus-item").all_inner_texts()]
-        check("＋ 메뉴: 앨범·카메라·위치·투표·일정·공지·사진 모음", items == ["앨범", "카메라", "위치", "투표", "일정", "공지", "사진 모음"], str(items))
+        check("＋ 메뉴: 앨범·카메라·파일·위치·투표·일정·공지·사진 모음", items == ["앨범", "카메라", "파일", "위치", "투표", "일정", "공지", "사진 모음"], str(items))
         page.click("#sticker-btn")
         check("스티커를 열면 ＋ 메뉴는 닫힘", page.is_visible("#sticker-panel") and not page.is_visible("#plus-panel"))
         page.click("#plus-btn")
@@ -1517,9 +1517,9 @@ def main():
               and "noopener" in (link.get_attribute("rel") or ""))
         check("javascript:·태그는 링크·코드가 안 됨", page.locator("#msg-box a.msg-link").count() == 1 and "<b>굵게</b>" in page.inner_text("#msg-box"))
         page.dispatch_event("#msg--A0002 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=forward]"); page.wait_for_timeout(200)
-        check("전달: 내가 있는 다른 방 목록", page.is_visible("#forward-sheet") and page.locator("#forward-sheet .forward-list .sheet-btn").count() == 1
+        check("전달: 내가 있는 다른 방 목록(+ 나와의 채팅)", page.is_visible("#forward-sheet") and page.locator("#forward-sheet .forward-list .sheet-btn").count() == 2
               and "가짜 둘째방" in page.inner_text("#forward-sheet"))
-        page.click("#forward-sheet .forward-list .sheet-btn"); page.wait_for_timeout(400)
+        page.click("#forward-sheet .forward-list .sheet-btn:has-text('가짜 둘째방')"); page.wait_for_timeout(400)
         dump = page.evaluate("__fakeDump()")
         fw = [x for x in dump["messages"]["-Room0002"].values() if x.get("forwarded")]
         check("전달됨: 내 이름으로 같은 글, 방 목록 갱신, 안내", len(fw) == 1 and fw[0]["text"] == "안녕" and fw[0]["senderId"] == "tester1"
@@ -1527,7 +1527,7 @@ def main():
         page.set_input_files("#chat-image-input", [make_png(page, "f.png", 40, 40)]); page.wait_for_timeout(800)
         img = [k for k, x in page.evaluate("__fakeDump()")["messages"]["-Room0001"].items() if x.get("type") == "image"][0]
         page.dispatch_event(f"#msg-{img} img", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=forward]")
-        page.click("#forward-sheet .forward-list .sheet-btn"); page.wait_for_timeout(400)
+        page.click("#forward-sheet .forward-list .sheet-btn:has-text('가짜 둘째방')"); page.wait_for_timeout(400)
         fw = [x for x in page.evaluate("__fakeDump()")["messages"]["-Room0002"].values() if x.get("type") == "image"]
         check("사진도 전달", len(fw) == 1 and fw[0]["imageUrl"].startswith("data:image/"))
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
@@ -1542,7 +1542,7 @@ def main():
         page.fill("#chat-input-text", "잠근 뒤 고친 글"); page.evaluate("sendTextMessage()"); page.wait_for_timeout(400)
         check("잠근 뒤: 내 글 수정 됨", page.evaluate("__fakeDump()")["messages"]["-Room0001"][mine]["text"] == "잠근 뒤 고친 글" and not page.evaluate("window.__fakeStats.denied"))
         page.dispatch_event("#msg--A0002 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=forward]")
-        page.click("#forward-sheet .forward-list .sheet-btn"); page.wait_for_timeout(400)
+        page.click("#forward-sheet .forward-list .sheet-btn:has-text('가짜 둘째방')"); page.wait_for_timeout(400)
         check("잠근 뒤: 전달 됨", any(x.get("forwarded") for x in page.evaluate("__fakeDump()")["messages"]["-Room0002"].values()) and not page.evaluate("window.__fakeStats.denied"))
         check("잠근 뒤: 남의 글은 못 고침", attempt(page, "await database.ref('messages/-Room0001/-A0002').update({text: '바꿈'})") == "PERMISSION_DENIED")
         ctx.close()
@@ -1585,6 +1585,117 @@ def main():
         page.evaluate("openGallery()"); page.wait_for_timeout(200)
         check("사진 모아보기에는 묶음 사진도 모두(4장)", page.locator("#gallery-grid .gallery-thumb").count() == 4)
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        print("[25] 파일 보내기·메모·나와의 채팅")
+        db = seed()
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        page.click("#plus-btn")
+        check("＋ 메뉴에 파일", page.is_visible("#plus-panel .plus-item:has-text('파일')"))
+        page.click("#plus-btn")
+        html_payload = b"<script>window.__pwned='file'</script>"
+        page.set_input_files("#chat-file-input", [
+            {"name": "가족 여행 일정.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 fake pdf"},
+            {"name": "<img src=x onerror=window.__pwned=1>.html", "mimeType": "text/html", "buffer": html_payload},
+            {"name": "big.zip", "mimeType": "application/zip", "buffer": b"0" * (2 * 1024 * 1024 + 10)}])
+        page.wait_for_timeout(800)
+        files = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if m.get("type") == "file"]
+        check("파일 2개 보냄(2MB 넘는 것은 빼고 안내)", len(files) == 2 and "2MB" in page.evaluate("window.__alerts")[-1]
+              and page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["lastMessage"] == "📎 파일 2개를 보냈습니다.")
+        check("파일 말풍선: 이름·크기·내려받기 단추(이름은 글자 그대로)", page.locator("#msg-box .msg-file").count() == 2
+              and "가족 여행 일정.pdf" in page.inner_text("#msg-box") and "img src=x onerror" in page.inner_text("#msg-box")
+              and page.locator("#msg-box .msg-file .file-dl").count() == 2 and page.evaluate("window.__pwned") is None)
+        with page.expect_download() as dl:
+            page.locator("#msg-box .msg-file .file-dl").nth(1).click()
+        d = dl.value
+        body = open(d.path(), "rb").read()
+        check("내려받기: 원래 내용 그대로, 실행되지 않음", body == html_payload and page.evaluate("window.__pwned") is None and "/" not in d.suggested_filename)
+        fid = [k for k, m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].items() if m.get("fileName") == "가족 여행 일정.pdf"][0]
+        page.dispatch_event(f"#msg-{fid} .bubble", "contextmenu")
+        check("파일도 전달 가능(나와의 채팅이 맨 위)", page.locator("#msg-action-sheet .sheet-btn[data-act=forward]").count() == 1)
+        page.click("#msg-action-sheet .sheet-btn[data-act=forward]"); page.wait_for_timeout(200)
+        first = page.locator("#forward-sheet .forward-list .sheet-btn").first.inner_text()
+        check("전달 목록 맨 위에 '나와의 채팅'(아직 없어도)", "나와의 채팅" in first)
+        page.locator("#forward-sheet .forward-list .sheet-btn").first.click(); page.wait_for_timeout(600)
+        dump = page.evaluate("__fakeDump()")
+        selfs = [k for k, r in dump["rooms"].items() if r.get("isSelf")]
+        check("나와의 채팅을 만들고 파일 전달(나 혼자, 미리보기엔 내용 없음)", len(selfs) == 1 and list(dump["rooms"][selfs[0]]["members"]) == ["tester1"]
+              and any(m.get("fileName") == "가족 여행 일정.pdf" for m in dump["messages"][selfs[0]].values())
+              and dump["rooms"][selfs[0]]["lastMessage"] == "📝 나에게 보낸 메시지")
+        sid = selfs[0]
+        # 메모에 저장
+        page.dispatch_event("#msg--A0002 .bubble", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=memo]"); page.wait_for_timeout(300)
+        memos = list((page.evaluate("__fakeDump()").get("memos") or {}).get("tester1", {}).values())
+        check("메시지 → 메모에 저장(보낸 사람·방 이름 함께)", len(memos) == 1 and memos[0]["text"].startswith("안녕") and "가짜아빠" in memos[0]["text"]
+              and "메모에 저장했어요" in page.inner_text("#wm-toast"))
+        page.evaluate("backToRoomList()"); page.wait_for_timeout(200)
+        page.click("#room-filter .chip[data-filter=direct]"); page.wait_for_timeout(200)
+        check("대화 목록: '나와의 채팅'(나 표시, 1:1 분류에 포함)", page.locator(f"#room-item-{sid}").count() == 1 and "나와의 채팅" in page.inner_text(f"#room-item-{sid}")
+              and page.locator(f"#room-item-{sid} .me-badge").count() == 1)
+        page.click("#room-filter .chip[data-filter=all]")
+        page.click("#tab-btn-friends"); page.wait_for_timeout(200)
+        page.click("#friends-list .me-row .self-chat-btn"); page.wait_for_timeout(500)
+        check("가족 탭 내 줄 → 같은 나와의 채팅으로(새로 안 만듦)", page.evaluate("currentRoomId") == sid and len([r for r in page.evaluate("__fakeDump()")["rooms"].values() if r.get("isSelf")]) == 1
+              and page.inner_text("#chat-room-title") == "나와의 채팅" and "나만 보는" in page.inner_text("#chat-room-sub"))
+        page.click("#chat-header-actions button[aria-label='메뉴']")
+        check("나와의 채팅 메뉴엔 '대화상대 초대' 없음", page.locator("#chat-menu .menu-item:has-text('대화상대 초대')").count() == 0)
+        page.evaluate("closeChatMenu()")
+        send(page, "비밀 메모: 우유 사기"); page.wait_for_timeout(300)
+        check("나와의 채팅 글은 방 미리보기에 내용 안 남김", page.evaluate("__fakeDump()")["rooms"][sid]["lastMessage"] == "📝 나에게 보낸 메시지")
+        page.evaluate("openProfileView('tester1')")
+        check("내 프로필 카드: '나와의 채팅' 단추", "나와의 채팅" in page.inner_text("#profile-view-chat") and page.is_visible("#profile-view-chat"))
+        page.evaluate("closeProfileView(); backToRoomList()")
+        # 메모 탭
+        page.click("#tab-btn-memo"); page.wait_for_timeout(300)
+        check("메모 탭(아래 탭 4개)", page.locator(".tab-btn").count() == 4 and page.inner_text("#side-title") == "메모" and page.locator("#memo-list .memo-item").count() == 1)
+        page.click("#memo-new-btn"); page.fill("#memo-input", "장보기 목록\n두부, 대파, <b>계란</b>")
+        page.click("#memo-modal .btn-primary"); page.wait_for_timeout(300)
+        items = page.locator("#memo-list .memo-item")
+        check("새 메모 저장 → 맨 위(첫 줄이 제목, 글자 그대로)", items.count() == 2 and "장보기 목록" in items.nth(0).locator(".memo-title").inner_text()
+              and "<b>계란</b>" in items.nth(0).inner_text())
+        page.click("#memo-new-btn"); page.click("#memo-modal .btn-primary"); page.wait_for_timeout(200)
+        check("빈 새 메모는 저장 안 함", page.locator("#memo-list .memo-item").count() == 2)
+        page.locator("#memo-list .memo-item").nth(1).click(); page.wait_for_timeout(100)
+        page.click("#memo-pin-btn"); page.wait_for_timeout(200)
+        page.fill("#memo-input", "고친 메모"); page.evaluate("closeMemoEditor()"); page.wait_for_timeout(300)
+        check("고정·수정 → 고정 메모가 맨 위", "고친 메모" in page.locator("#memo-list .memo-item").nth(0).inner_text()
+              and page.locator("#memo-list .memo-item").nth(0).locator(".fa-thumbtack").count() == 1)
+        page.fill("#memo-search-input", "대파"); page.wait_for_timeout(100)
+        check("메모 검색", page.locator("#memo-list .memo-item").count() == 1 and "장보기" in page.inner_text("#memo-list"))
+        page.fill("#memo-search-input", "")
+        page.evaluate("window.confirm = () => true")
+        page.locator("#memo-list .memo-item").nth(0).click(); page.click("#memo-delete-btn"); page.wait_for_timeout(300)
+        check("메모 지우기", page.locator("#memo-list .memo-item").count() == 1 and len(page.evaluate("__fakeDump()")["memos"]["tester1"]) == 1)
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        db, acc = linked_seed()
+        db["memos"] = {"tester2": {"-M1": {"text": "아빠 비밀 메모", "createdAt": NOW, "updatedAt": NOW, "pinned": False}}}
+        db["rooms"]["-Self2"] = {"title": "나와의 채팅", "isSelf": True, "createdBy": "tester2", "createdAt": NOW, "lastMessage": "📝 나에게 보낸 메시지", "lastTimestamp": NOW,
+                                 "members": {"tester2": True}, "membersInfo": {"tester2": "가짜아빠"}, "membersJoinedAt": {"tester2": NOW}}
+        db["messages"]["-Self2"] = {"-A0001": {"senderId": "tester2", "senderName": "가짜아빠", "text": "아빠 혼자 보는 글", "timestamp": NOW}}
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester1")
+        page.click("#tab-btn-memo"); page.wait_for_timeout(300)
+        page.click("#memo-new-btn"); page.fill("#memo-input", "잠근 뒤 메모"); page.click("#memo-modal .btn-primary"); page.wait_for_timeout(300)
+        check("잠근 뒤: 내 메모 쓰기·읽기 됨", page.locator("#memo-list .memo-item").count() == 1 and not page.evaluate("window.__fakeStats.denied"))
+        check("잠근 뒤: 남의 메모 못 읽음", attempt(page, "await database.ref('memos/tester2').once('value')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 남의 메모에 못 씀", attempt(page, "await database.ref('memos/tester2/-X').set({text:'x', createdAt: 1, updatedAt: 1})") == "PERMISSION_DENIED")
+        check("잠근 뒤: 너무 긴 메모 거절", attempt(page, "await database.ref('memos/tester1/-X').set({text:'가'.repeat(5001), createdAt: 1, updatedAt: 1})") == "PERMISSION_DENIED")
+        check("잠근 뒤: 남의 나와의 채팅 글 못 읽음", attempt(page, "await database.ref('messages/-Self2').once('value')") == "PERMISSION_DENIED")
+        page.evaluate("openSelfChat()"); page.wait_for_timeout(600)
+        send(page, "잠근 뒤 나에게"); page.wait_for_timeout(300)
+        sid = [k for k, r in page.evaluate("__fakeDump()")["rooms"].items() if r.get("isSelf") and r.get("createdBy") == "tester1"]
+        check("잠근 뒤: 나와의 채팅 만들고 글 쓰기 됨", len(sid) == 1 and any(m.get("text") == "잠근 뒤 나에게" for m in page.evaluate("__fakeDump()")["messages"][sid[0]].values()))
+        page.evaluate("backToRoomList()")
+        ctx.close()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "boss"); page.wait_for_timeout(400)
+        check("잠근 뒤: 관리자도 남의 나와의 채팅은 목록에 없고 글도 못 읽음", page.locator("#room-item--Self2").count() == 0
+              and attempt(page, "await database.ref('messages/-Self2').once('value')") == "PERMISSION_DENIED"
+              and attempt(page, "await database.ref('memos/tester2').once('value')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 관리자는 다른 방 글은 그대로 읽음", attempt(page, "await database.ref('messages/-Room0001').once('value')") == "ok")
         ctx.close()
 
         # 일반 회원은 관리자 아님

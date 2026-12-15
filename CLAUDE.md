@@ -65,6 +65,17 @@
     묶음 안에서 지운 사진은 자리만 빠짐. 사진 모아보기에는 모두 나옴. 예전 사진(album 없음)은 그대로 한 장씩.
   - 공지 여러 개: rooms/{방}/notices/{id} = {text, byId, byName, at}, 최대 10개(넘으면 가장 오래된 것 내림). 예전 rooms/{방}/notice도 함께 보임(id 'legacy').
     배너에 "1/3"(.notice-count 누르면 다음, 옆으로 밀어도 넘김), 새 공지가 오면 그것부터, ✕는 보고 있는 공지만 내림. 투표도 "공지로 올리기" 가능(글로).
+- 파일·메모·나와의 채팅(2026-12-15, 사용자 요청):
+  - 파일: ＋ → "파일"(#chat-file-input, 여러 개, 한 번에 5개, 하나 2MB까지 FILE_MAX_BYTES — Storage가 없어 메시지 안 base64라 작게 제한).
+    말풍선 .msg-file(종류 아이콘·이름·크기·내려받기). 내려받기는 downloadFileMessage가 data URL을 application/octet-stream Blob으로 바꿔 저장만
+    (HTML 등이 브라우저에서 열려 실행되지 않게). 파일 이름은 safeFileName으로 / \ : * ? " < > | 를 _로. 전달 가능.
+  - 메모: 아래 탭 4번째 "메모"(panel-memo, 대화·가족·메모·설정). memos/{내 아이디}/{id} = {text(5000자), createdAt, updatedAt, pinned}.
+    목록(고정 먼저·최근 수정순, 첫 줄이 제목, 검색), #memo-modal에서 쓰기(닫거나 저장하면 자동 저장, 빈 새 메모는 저장 안 함)·고정·지우기.
+    메시지 길게 누르기 "메모에 저장"(글 메시지, 끝에 "— 보낸 사람, 날짜 (방 이름)"). 듣기는 메모 탭을 처음 열 때 시작, 로그아웃 때 끔.
+  - 나와의 채팅: rooms/{방}.isSelf = true, 사람은 나 하나, 제목 "나와의 채팅"(ensureSelfRoom이 있으면 찾고 없으면 만듦, openSelfChat).
+    들어가는 곳: 가족 탭 내 줄의 "나와의 채팅", 내 프로필 카드, 전달 목록 맨 위(없으면 만들면서 전달). startDirectChat(나)도 여기로.
+    방 목록엔 "나" 표시·1:1 분류에 포함, 메뉴에 초대 없음. rooms는 회원 누구나 읽을 수 있으므로 미리보기(lastMessage)에는 내용 대신
+    "📝 나에게 보낸 메시지"(roomPreview). 남의 나와의 채팅은 관리자 목록에도 안 나옴.
 - 위치 보내기(2026-12-02): 입력칸 옆 📍(#send-location-btn) → 확인 → navigator.geolocation 한 번 → 메시지 저장(sendLocationMessage).
   표시는 renderLocationBubble: 작은 지도(OpenStreetMap 지도 조각 tile.openstreetmap.org, 확대 16, 2x2 이내, 출처 표시) + 카카오맵·구글 지도 링크.
   위도·경도는 validLatLng로 숫자·범위를 확인하고 아니면 "위치를 표시할 수 없습니다". 실시간 위치 공유는 없음(웹 앱은 화면이 꺼지면 위치 갱신 불가).
@@ -135,6 +146,9 @@
   invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
   관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
   프로필(2026-12-05 추가): users/{아이디}/photo·status는 본인만, photo는 data:image/jpeg;base64,로 시작·15만 글자 미만, status는 60자 이하.
+  메모·나와의 채팅(2026-12-15 추가, 사용자 재게시 필요): memos/{아이디}는 본인만 읽기, memos/{아이디}/{id}는 본인만 쓰기(text 5000자 이하,
+  createdAt·updatedAt 숫자). messages/{방} 읽기의 관리자 예외에서 isSelf 방은 뺌(관리자도 남의 나와의 채팅 글은 못 읽음 — 다만 관리자는 방 정보를
+  고칠 수 있으므로 완전한 차단은 아님).
   생일·배경(2026-12-08 추가): users/{아이디}/birthday는 본인만, 'MM-DD' 형식만(.matches 정규식). profileCovers는 회원 읽기,
   profileCovers/{아이디}는 본인(또는 관리자)만, JPEG·25만 글자 미만. 시험 규칙 검사기도 .matches를 흉내 냄.
   투표(2026-12-05 추가): messages/{방}/{메시지}/votes/{아이디}는 그 방 사람이 자기 아이디로만, type 'poll'이고 마감 전인 메시지에, 0~5 숫자만.
@@ -162,11 +176,12 @@
   위치는 type:'location' + lat·lng(소수 6자리)·accuracy(m). lastMessage는 "📍 위치를 보냈습니다."
   여러 장 사진은 album(묶음 번호), 수정한 글은 editedAt, 전달한 것은 forwarded:true.
   스티커는 type:'sticker' + sticker(코드). 공감은 메시지 아래 reactions/{아이디}. 투표는 type:'poll' + question·options·closed·votes/{아이디}.
+- memos/{아이디}/{메모ID}: text, createdAt, updatedAt, pinned (나만 보는 메모).
 - invites/{코드}: code, groupId, createdBy, createdAt, isUsed, usedBy.
 - 사진과 파일(5MB 이하)은 별도 저장소(Storage) 없이 base64 글자로 메시지 안에 그대로 들어갑니다(sendImageMessage, sendFileMessage).
   사진(2026-12-04~): 한 번에 10장까지, 긴 변 1600px JPEG(0.82)로 자동 축소(shrinkImage, GIF·500KB 이하 작은 사진은 그대로), imageUrl에만 저장
   (예전에는 content에도 같은 값을 저장해 두 배였음). base64 약 2MB를 넘으면 보내지 않음.
-  화면에 파일 보내기 버튼(chat-file-input)은 없습니다.
+  파일은 2026-12-15부터 ＋ → 파일로 보냄(하나 2MB까지). 예전에 받은 5MB 이하 파일도 그대로 내려받기 가능.
 - 대화방은 마지막 100개 메시지만 듣고(listenMessages의 limitToLast(100)), 바뀔 때마다 대화창 전체를 다시 그립니다.
   대화방에 들어온 시각(membersJoinedAt) 이전의 메시지는 그 사람 화면에 그리지 않습니다.
 - 방 목록(loadChatRooms)은 rooms 듣기를 하나만 유지합니다(roomsListener). 안 읽은 수(getUnreadCount)는 방의 lastTimestamp나
@@ -239,3 +254,4 @@
 - 2026-12-08 카톡식 개편 3: 보낸 메시지 수정(24시간), 주소 누르면 열기, 다른 방으로 전달. 시험 391개.
 - 2026-12-08 카톡식 개편 4: 대화 목록 분류(전체·안 읽음·1:1·단체방), 사진 여러 장 한 말풍선 바둑판, 공지 최대 10개(넘겨 보기). 시험 406개.
 - 2026-12-10 사용자가 최신 보안 규칙(재설정·공감·프로필·투표·생일·배경 사진 포함)을 콘솔에 게시했다고 알림. 실제 휴대폰 동작은 아직 확인 전.
+- 2026-12-15 파일 보내기(＋ → 파일, 2MB·5개), 메모 탭(나만 보는 메모·고정·검색·메시지를 메모로), 나와의 채팅(미리보기 숨김), 규칙 추가(사용자 재게시 필요). 시험 434개.

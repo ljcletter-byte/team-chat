@@ -1821,6 +1821,37 @@ def main():
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
+        print("[29] 대화방 배경")
+        db = seed()
+        db["rooms"]["-Room0002"] = {"title": "가짜 둘째방", "createdBy": "tester1", "createdAt": NOW - 9_000_000, "lastMessage": "", "lastTimestamp": NOW - 9_000_000,
+                                    "members": {"tester1": True, "tester2": True}, "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"},
+                                    "membersJoinedAt": {"tester1": NOW - 9_000_000, "tester2": NOW - 9_000_000}}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        bgc = lambda: page.evaluate("getComputedStyle(document.getElementById('msg-box')).backgroundColor")
+        default_bg = bgc()
+        page.click("#chat-header-actions button[aria-label='메뉴']"); page.click("#chat-menu .menu-item:has-text('배경 바꾸기')")
+        check("⋯ → 배경 바꾸기 창(색 8개 + 사진)", page.is_visible("#bg-modal") and page.locator("#bg-swatches .bg-swatch").count() == 9
+              and page.locator("#bg-swatches .bg-swatch.active").first.get_attribute("data-key") == "default")
+        page.click("#bg-swatches .bg-swatch[data-key=sky]"); page.wait_for_timeout(100)
+        check("하늘색으로 바뀜(이 방만, 기기에 저장)", bgc() != default_bg and page.evaluate("JSON.parse(localStorage.getItem('wm.roomBg'))") == {"-Room0001": "sky"})
+        page.evaluate("closeBackgroundPicker(); backToRoomList()"); page.click("#room-item--Room0002"); page.wait_for_timeout(400)
+        check("다른 방은 그대로", bgc() == default_bg)
+        page.evaluate("openBackgroundPicker()"); page.check("#bg-apply-all")
+        page.set_input_files("#bg-photo-input", [make_png(page, "bg.png", 600, 900)]); page.wait_for_timeout(600)
+        img = page.evaluate("getComputedStyle(document.getElementById('msg-box')).backgroundImage")
+        check("사진 배경 + 모든 방에 적용", img.startswith('url("data:image/jpeg') and page.evaluate("JSON.parse(localStorage.getItem('wm.roomBg'))") == {"*": "photo"})
+        page.evaluate("closeBackgroundPicker(); backToRoomList()"); enter_room(page)
+        check("모든 방 적용이면 처음 방도 사진(방마다 정한 것은 지움)", page.evaluate("getComputedStyle(document.getElementById('msg-box')).backgroundImage").startswith('url("data:image/jpeg'))
+        page.evaluate("openBackgroundPicker()"); page.click("#bg-swatches .bg-swatch[data-key=default]"); page.wait_for_timeout(100)
+        check("기본으로 되돌리기", bgc() == default_bg and page.evaluate("getComputedStyle(document.getElementById('msg-box')).backgroundImage") == "none")
+        page.evaluate("closeBackgroundPicker()")
+        page.evaluate("document.documentElement.setAttribute('data-theme', 'dark')"); page.evaluate("openBackgroundPicker(); document.getElementById('bg-apply-all').checked = false")
+        page.click("#bg-swatches .bg-swatch[data-key=peach]")
+        check("어두운 화면에선 어두운 살구색", page.evaluate("getComputedStyle(document.getElementById('msg-box')).backgroundColor") == "rgb(31, 22, 17)")
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

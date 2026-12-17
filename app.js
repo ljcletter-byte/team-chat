@@ -1606,6 +1606,7 @@ async function enterChatRoom(roomId, roomTitle) {
     closeMessageSearch();
     closeStickerPanel();
     startRoomLiveListener(roomId);
+    applyRoomBackground(roomId);
 
     const inputEl = document.getElementById('chat-input-text');
     hideMentionSuggest();
@@ -1660,6 +1661,7 @@ async function enterChatRoom(roomId, roomTitle) {
                     <button class="menu-item" onclick="closeChatMenu(); openChecklist()"><i class="fa-solid fa-list-check"></i>체크리스트</button>
                     <button class="menu-item" onclick="closeChatMenu(); openMessageSearch()"><i class="fa-solid fa-magnifying-glass"></i>대화 검색</button>
                     <button class="menu-item" onclick="closeChatMenu(); openGallery()"><i class="fa-regular fa-images"></i>사진 모아보기</button>
+                    <button class="menu-item" onclick="closeChatMenu(); openBackgroundPicker()"><i class="fa-solid fa-palette"></i>배경 바꾸기</button>
                     <button class="menu-item" onclick="closeChatMenu(); toggleScheduleModal()"><i class="fa-regular fa-calendar"></i>함께 보는 일정</button>
                     <div class="menu-sep"></div>
                     ${exitItem}
@@ -2616,6 +2618,108 @@ function onRoomDataChanged(room) {
     renderNotice();
     updateChecklistViews();
     if (typeof renderEventBanner === 'function') renderEventBanner(room.schedules);
+}
+
+// ==========================================
+// 🎨 대화방 배경(이 기기에만 저장): localStorage 'wm.roomBg' = {방ID 또는 '*': 색 이름 | 'photo'}, 사진은 'wm.roomBgPhoto.{방ID 또는 *}'
+// ==========================================
+const ROOM_BG_COLORS = [
+    { key: 'default', label: '기본' }, { key: 'sky', label: '하늘' }, { key: 'peach', label: '살구' }, { key: 'lavender', label: '보라' },
+    { key: 'yellow', label: '노랑' }, { key: 'pink', label: '분홍' }, { key: 'cream', label: '크림' }, { key: 'gray', label: '회색' }
+];
+const ROOM_BG_KEYS = new Set(ROOM_BG_COLORS.map(c => c.key).concat(['photo']));
+function readRoomBgMap() {
+    try { const v = JSON.parse(localStorage.getItem('wm.roomBg') || '{}'); return (v && typeof v === 'object') ? v : {}; } catch (e) { return {}; }
+}
+function roomBgFor(roomId) {
+    const map = readRoomBgMap();
+    const own = map[roomId];
+    if (own && ROOM_BG_KEYS.has(own)) return { key: own, scope: roomId };
+    const all = map['*'];
+    if (all && ROOM_BG_KEYS.has(all)) return { key: all, scope: '*' };
+    return { key: 'default', scope: null };
+}
+function applyRoomBackground(roomId) {
+    const view = document.getElementById('active-chat-view');
+    if (!view) return;
+    ROOM_BG_COLORS.forEach(c => view.classList.remove(`chatbg-${c.key}`));
+    view.classList.remove('chatbg-photo');
+    view.style.removeProperty('--chat-photo');
+    const bg = roomBgFor(roomId);
+    if (bg.key === 'photo') {
+        let src = '';
+        try { src = localStorage.getItem(`wm.roomBgPhoto.${bg.scope}`) || ''; } catch (e) {}
+        if (src.startsWith('data:image/jpeg;base64,')) {
+            view.classList.add('chatbg-photo');
+            view.style.setProperty('--chat-photo', `url("${src}")`);
+        }
+    } else if (bg.key !== 'default') {
+        view.classList.add(`chatbg-${bg.key}`);
+    }
+}
+function saveRoomBg(key, photo) {
+    if (!currentRoomId) return;
+    const all = !!document.getElementById('bg-apply-all')?.checked;
+    const scope = all ? '*' : currentRoomId;
+    const map = readRoomBgMap();
+    try {
+        if (photo) localStorage.setItem(`wm.roomBgPhoto.${scope}`, photo);
+        else localStorage.removeItem(`wm.roomBgPhoto.${scope}`);
+        if (all) {
+            // 모든 방에 적용: 방마다 따로 정한 것은 지움
+            Object.keys(map).forEach(k => { if (k !== '*') { delete map[k]; try { localStorage.removeItem(`wm.roomBgPhoto.${k}`); } catch (e) {} } });
+        }
+        if (key === 'default' && !all) delete map[scope]; else map[scope] = key;
+        localStorage.setItem('wm.roomBg', JSON.stringify(map));
+    } catch (e) {
+        console.error('배경 저장 실패:', e);
+        return alert('이 휴대폰에 저장할 공간이 부족해서 배경 사진을 저장하지 못했어요. 다른 방의 배경 사진을 지우거나 색으로 골라 주세요.');
+    }
+    applyRoomBackground(currentRoomId);
+    renderBackgroundPicker();
+    showToast(all ? '모든 대화방 배경을 바꿨어요.' : '이 대화방 배경을 바꿨어요.');
+}
+function openBackgroundPicker() {
+    if (!currentRoomId) return;
+    const modal = document.getElementById('bg-modal');
+    if (!modal) return;
+    const cb = document.getElementById('bg-apply-all');
+    if (cb) cb.checked = roomBgFor(currentRoomId).scope === '*';
+    renderBackgroundPicker();
+    modal.style.display = 'flex';
+}
+function closeBackgroundPicker() {
+    const modal = document.getElementById('bg-modal');
+    if (modal) modal.style.display = 'none';
+}
+function renderBackgroundPicker() {
+    const box = document.getElementById('bg-swatches');
+    if (!box || !currentRoomId) return;
+    const cur = roomBgFor(currentRoomId).key;
+    box.innerHTML = ROOM_BG_COLORS.map(c => `<button class="bg-swatch chatbg-${c.key} ${cur === c.key ? 'active' : ''}" data-key="${c.key}" aria-label="${c.label}"><span class="bg-swatch-color"></span><span class="bg-swatch-label">${c.label}</span></button>`).join('')
+        + `<label for="bg-photo-input" class="bg-swatch ${cur === 'photo' ? 'active' : ''}" aria-label="사진"><span class="bg-swatch-color bg-swatch-photo"><i class="fa-regular fa-image"></i></span><span class="bg-swatch-label">사진</span></label>`;
+    box.querySelectorAll('button.bg-swatch').forEach(b => b.addEventListener('click', () => saveRoomBg(b.dataset.key, null)));
+}
+async function onRoomBgPhotoPicked(input) {
+    const file = input && input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) return alert('사진 파일을 골라 주세요.');
+    try {
+        const img = await loadImageElement(await readFileAsDataURL(file));
+        const scale = Math.min(1, 1080 / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        saveRoomBg('photo', canvas.toDataURL('image/jpeg', 0.72));
+    } catch (e) {
+        console.error('배경 사진 읽기 실패:', e);
+        alert('이 사진은 쓸 수 없습니다. 다른 사진을 골라 주세요.');
+    }
 }
 
 // ==========================================

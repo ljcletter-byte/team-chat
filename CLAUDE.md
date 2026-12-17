@@ -85,6 +85,9 @@
   보낼 때·고칠 때 collectMentions가 글 속 "@이름"으로 mentions/{아이디}=true, "@모두"면 mentionAll=true. 말풍선은 renderMessageText가
   원문을 먼저 나눠 .mention 강조(내 이름은 .me) + 나머지는 linkifyText. 나를 부른 글은 .msg-row.mention-me 테두리, 알림 끈 방이어도 소리·알림
   ("…님이 나를 불렀어요"), 대화 목록에 @ 표시(getUnreadCount가 unreadCache[방].mention). 검색 중 표시는 강조 없이 글자만.
+- 대화방 배경(2026-12-18): ⋯ "배경 바꾸기" → #bg-modal(기본·하늘·살구·보라·노랑·분홍·크림·회색 + 사진, "모든 대화방에 적용").
+  이 기기에만 저장: localStorage 'wm.roomBg' = {방ID 또는 '*': 색|'photo'}, 사진은 'wm.roomBgPhoto.{방ID|*}'(긴 변 1080px JPEG).
+  applyRoomBackground(방)가 #active-chat-view에 .chatbg-{색}(다크 모드용 어두운 색 따로) 또는 .chatbg-photo + --chat-photo.
 - 이전 대화 더 보기(2026-12-18): listenMessages가 limitToLast(messageLimit + 1)로 하나 더 받아 "더 있음"(messagesHaveMore)을 앎.
   처음 100개, 맨 위 "이전 대화 더 보기"(#load-older-btn)나 맨 위까지 올리면 100개씩 더(loadOlderMessages, 최대 1000개 MESSAGE_MAX), 보던 자리 유지.
   들어오기 전(myJoinedAt) 메시지만 남았으면 "더 있음"으로 안 침. 아래를 보던 중이면 새 글에 맨 아래로, 예전 글을 보던 중이면 자리 유지.
@@ -274,3 +277,4 @@
 - 2026-12-18 이전 대화 더 보기(위로 올리면 100개씩, 최대 1000개, 보던 자리 유지), 스티커 147개(동물·생활 탭 추가). 시험 443개.
 - 2026-12-18 가족 공용 체크리스트(＋·⋯ 메뉴, 대화 속 카드 실시간, 누가 체크했는지 표시). 시험 457개.
 - 2026-12-18 @이름 부르기(입력 도우미·강조·알림 끈 방에서도 알림·목록 @ 표시). 시험 466개.
+- 2026-12-18 대화방 배경 바꾸기(색 8가지·사진, 이 방만/모든 방, 이 기기에만 저장). 시험 474개.

@@ -1025,3 +1025,35 @@ button.msg-unread:hover { text-decoration: underline; }
 .mention-option { display: flex; align-items: center; gap: .625rem; width: 100%; padding: .5rem 1rem; text-align: left; background: none; font-size: .9375rem; min-height: 2.75rem; }
 .mention-option:active, .mention-option:hover { background: var(--fill); }
 .mention-all-ic { background: var(--accent); color: var(--on-accent); font-weight: 800; }
+
+/* 대화방 배경(이 기기만) */
+.chatbg-sky { --chat-bg: #CFE0EE; }
+.chatbg-peach { --chat-bg: #F6DCCD; }
+.chatbg-lavender { --chat-bg: #E0DBF1; }
+.chatbg-yellow { --chat-bg: #F3EAC2; }
+.chatbg-pink { --chat-bg: #F5D8E2; }
+.chatbg-cream { --chat-bg: #F4F1EA; }
+.chatbg-gray { --chat-bg: #D9DCDF; }
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .chatbg-sky { --chat-bg: #0E1722; }
+    :root:not([data-theme="light"]) .chatbg-peach { --chat-bg: #1F1611; }
+    :root:not([data-theme="light"]) .chatbg-lavender { --chat-bg: #16131F; }
+    :root:not([data-theme="light"]) .chatbg-yellow { --chat-bg: #1C1A0E; }
+    :root:not([data-theme="light"]) .chatbg-pink { --chat-bg: #1F1318; }
+    :root:not([data-theme="light"]) .chatbg-cream { --chat-bg: #161513; }
+    :root:not([data-theme="light"]) .chatbg-gray { --chat-bg: #121315; }
+}
+:root[data-theme="dark"] .chatbg-sky { --chat-bg: #0E1722; }
+:root[data-theme="dark"] .chatbg-peach { --chat-bg: #1F1611; }
+:root[data-theme="dark"] .chatbg-lavender { --chat-bg: #16131F; }
+:root[data-theme="dark"] .chatbg-yellow { --chat-bg: #1C1A0E; }
+:root[data-theme="dark"] .chatbg-pink { --chat-bg: #1F1318; }
+:root[data-theme="dark"] .chatbg-cream { --chat-bg: #161513; }
+:root[data-theme="dark"] .chatbg-gray { --chat-bg: #121315; }
+#active-chat-view.chatbg-photo .message-area { background: var(--chat-bg) var(--chat-photo) center / cover no-repeat; }
+.bg-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; margin-top: .5rem; }
+.bg-swatch { display: flex; flex-direction: column; align-items: center; gap: .375rem; background: none; cursor: pointer; font-size: .8125rem; color: var(--text-sub); }
+.bg-swatch-color { width: 100%; aspect-ratio: 1; border-radius: 12px; background: var(--chat-bg); border: 2px solid var(--border); display: flex; align-items: center; justify-content: center; }
+.bg-swatch.active .bg-swatch-color { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.bg-swatch.active .bg-swatch-label { color: var(--accent-text); font-weight: 700; }
+.bg-swatch-photo { background: var(--fill); color: var(--text-muted); font-size: 1.5rem; }

@@ -347,6 +347,20 @@
         </div>
     </div>
 
+    <!-- 대화방 배경 -->
+    <div id="bg-modal" class="modal-overlay" style="display:none;" onclick="if (event.target === this) closeBackgroundPicker()">
+        <div class="modal-card">
+            <div class="modal-head">
+                <h3 class="modal-title"><i class="fa-solid fa-palette" style="color:var(--accent)"></i> 대화방 배경</h3>
+                <button class="icon-btn" onclick="closeBackgroundPicker()" aria-label="닫기"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="bg-swatches" class="bg-swatches"></div>
+            <input type="file" id="bg-photo-input" accept="image/*" style="display:none;" onchange="onRoomBgPhotoPicked(this)">
+            <label class="sched-yearly" style="margin-top:.75rem"><input type="checkbox" id="bg-apply-all"> 모든 대화방에 적용</label>
+            <p class="field-hint" style="text-align:left;margin-bottom:0">이 휴대폰에서만 바뀌어요. 다른 가족 화면은 그대로예요.</p>
+        </div>
+    </div>
+
     <!-- 체크리스트 -->
     <div id="checklist-modal" class="modal-overlay" style="display:none;" onclick="if (event.target === this) closeChecklist()">
         <div class="modal-card wide checklist-modal-card">

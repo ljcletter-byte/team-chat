@@ -1674,9 +1674,34 @@ async function enterChatRoom(roomId, roomTitle) {
 }
 
 // 💬 메시지 리스너 (수정: 입장 시점 필터링 + 날짜 구분선 + 안 읽은 수 표시 + 🔔 소리/팝업 알림 연동)
-function listenMessages(roomId) {
+// 📜 이전 대화 더 보기: 처음엔 최근 100개, 위로 올리면 100개씩 더(최대 1000개)
+const MESSAGE_PAGE = 100;
+const MESSAGE_MAX = 1000;
+let messageLimit = MESSAGE_PAGE;
+let messagesHaveMore = false;
+let loadingOlder = false;
+
+function loadOlderMessages() {
+    if (!currentRoomId || loadingOlder || !messagesHaveMore || messageLimit >= MESSAGE_MAX) return;
+    loadingOlder = true;
+    messageLimit = Math.min(MESSAGE_MAX, messageLimit + MESSAGE_PAGE);
+    const btn = document.getElementById('load-older-btn');
+    if (btn) { btn.disabled = true; btn.innerText = '불러오는 중…'; }
+    listenMessages(currentRoomId, true);
+}
+
+(function bindOlderScroll() {
+    document.addEventListener('scroll', (e) => {
+        const box = e.target;
+        if (!box || box.id !== 'msg-box') return;
+        if (box.scrollTop < 40 && messagesHaveMore && !loadingOlder && !isMessageSearchOpen()) loadOlderMessages();
+    }, true);
+})();
+
+function listenMessages(roomId, keepLimit) {
     const msgBox = document.getElementById('msg-box');
     if (!msgBox) return;
+    if (!keepLimit) { messageLimit = MESSAGE_PAGE; loadingOlder = false; }
 
     const msgRef = database.ref(`messages/${roomId}`);
     msgRef.off();
@@ -1684,14 +1709,22 @@ function listenMessages(roomId) {
     // 🔔 대화방 진입 시각 및 중복 알림 방지용 Set
     const roomListenTime = Date.now();
     const notifiedMsgIds = new Set();
+    let firstRender = true;
+    const limit = messageLimit;
 
-    msgRef.limitToLast(100).on('value', (snapshot) => {
+    // 하나 더 받아서 "더 이전 대화가 있는지" 알아냅니다.
+    msgRef.limitToLast(limit + 1).on('value', (snapshot) => {
         if (currentRoomId === roomId) {
             updateLastReadTimestamp(roomId);
         }
 
+        // 스크롤 위치: 처음·아래쪽을 보던 중이면 맨 아래로, 이전 대화를 불러온 경우엔 보던 자리 그대로
+        const prevHeight = msgBox.scrollHeight, prevTop = msgBox.scrollTop;
+        const nearBottom = prevHeight - prevTop - msgBox.clientHeight < 150;
+        const olderLoad = loadingOlder;
+
         msgBox.innerHTML = '';
-        if (!snapshot.exists()) return;
+        if (!snapshot.exists()) { messagesHaveMore = false; loadingOlder = false; return; }
 
         const visible = [];
 
@@ -1700,7 +1733,16 @@ function listenMessages(roomId) {
             ? currentRoomMembersJoinedAt[currentUser.id] 
             : 0;
 
-        snapshot.forEach((child) => {
+        const children = [];
+        snapshot.forEach((child) => { children.push(child); });
+        messagesHaveMore = false;
+        if (children.length > limit) {
+            const extra = children.shift().val() || {};
+            // 내가 들어오기 전 메시지는 어차피 안 보이므로 "더 있음"으로 치지 않음
+            messagesHaveMore = limit < MESSAGE_MAX && !(myJoinedAt > 0 && (extra.timestamp || 0) < myJoinedAt && extra.senderId !== 'system');
+        }
+
+        children.forEach((child) => {
             const msg = child.val();
             const msgId = child.key;
 
@@ -1944,7 +1986,26 @@ function listenMessages(roomId) {
             `;
             msgBox.appendChild(msgDiv);
         });
-        msgBox.scrollTop = msgBox.scrollHeight;
+        if (messagesHaveMore) {
+            const more = document.createElement('div');
+            more.className = 'load-older';
+            more.innerHTML = '<button id="load-older-btn" onclick="loadOlderMessages()"><i class="fa-solid fa-chevron-up"></i> 이전 대화 더 보기</button>';
+            msgBox.insertBefore(more, msgBox.firstChild);
+        } else if (limit > MESSAGE_PAGE) {
+            const top = document.createElement('div');
+            top.className = 'load-older end';
+            top.innerText = limit >= MESSAGE_MAX ? `최근 ${MESSAGE_MAX}개까지 볼 수 있어요` : '대화의 처음이에요';
+            msgBox.insertBefore(top, msgBox.firstChild);
+        }
+        if (olderLoad) {
+            msgBox.scrollTop = msgBox.scrollHeight - prevHeight + prevTop;
+            loadingOlder = false;
+        } else if (firstRender || nearBottom) {
+            msgBox.scrollTop = msgBox.scrollHeight;
+        } else {
+            msgBox.scrollTop = prevTop;
+        }
+        firstRender = false;
         if (isMessageSearchOpen()) applyMessageSearch();
     });
 }
@@ -2032,7 +2093,7 @@ function applyMessageSearch() {
             empty.className = 'empty';
             box.appendChild(empty);
         }
-        empty.innerText = '찾는 내용이 없어요. (최근 100개 메시지 안에서 찾습니다)';
+        empty.innerText = '찾는 내용이 없어요. (불러온 메시지 안에서 찾습니다. 위로 올려 이전 대화를 더 불러오면 함께 찾아요)';
     } else if (empty) {
         empty.remove();
     }
@@ -2046,10 +2107,12 @@ function applyMessageSearch() {
 // ==========================================
 const NOTO_ANIM_BASE = 'https://fonts.gstatic.com/s/e/notoemoji/latest/';
 const STICKER_GROUPS = [
-    { label: '웃음', items: ['1f600', '1f602', '1f923', '1f605', '1f60a', '1f607', '1f60b', '1f92a', '1f60e', '1f929', '1f92d', '1f60c'] },
-    { label: '사랑', items: ['1f970', '1f60d', '1f618', '1f917', '2764_fe0f', '1f496', '1f339', '1f64c'] },
-    { label: '기분', items: ['1f914', '1f644', '1f62e', '1f632', '1f633', '1f62c', '1f924', '1f634', '1f62a', '1f97a', '1f625', '1f622', '1f62d', '1f620', '1f631'] },
-    { label: '응원', items: ['1f44d', '1f44c', '1f44f', '1f64f', '1f4aa', '1f44b', '1f389', '1f973', '1f525', '1f4af', '2728'] }
+    { label: '웃음', items: ['1f600', '1f602', '1f923', '1f605', '1f60a', '1f607', '1f60b', '1f92a', '1f60e', '1f929', '1f92d', '1f60c', '1f604', '1f601', '1f606', '1f609', '1f643', '1f61c', '1f61d', '1f911', '1fae0', '1f972'] },
+    { label: '사랑', items: ['1f970', '1f60d', '1f618', '1f917', '2764_fe0f', '1f496', '1f339', '1f64c', '1f61a', '1f63b', '1f48b', '1f495', '1f49e', '1f493', '1f497', '1f498', '1f490', '1faf6'] },
+    { label: '기분', items: ['1f914', '1f644', '1f62e', '1f632', '1f633', '1f62c', '1f924', '1f634', '1f62a', '1f97a', '1f625', '1f622', '1f62d', '1f620', '1f631', '1f610', '1f612', '1f614', '1f61e', '1f621', '1f624', '1f629', '1f630', '1f635', '1f975', '1f976', '1f974', '1f971', '1f922', '1f927', '1f912', '1f915', '1f648', '1f649', '1f64a', '1fae1', '1fae2', '1fae3'] },
+    { label: '응원', items: ['1f44d', '1f44c', '1f44f', '1f64f', '1f4aa', '1f44b', '1f389', '1f973', '1f525', '1f4af', '2728', '1f91e', '1f91d', '1f44a', '270c_fe0f', '1f918', '1f919', '1f448', '1f449', '1f446', '1f447', '1f590_fe0f', '1f3c6', '1f947', '1f38a', '1f381', '1f388', '1f31f', '1f680', '1f308'] },
+    { label: '동물', items: ['1f415', '1f426', '1f424', '1f425', '1f423', '1f413', '1f42e', '1f438', '1f40e', '1f989', '1f40c', '1f98b', '1f41d', '1f422', '1f419', '1f42c', '1f433', '1f984', '1f996', '1f43e'] },
+    { label: '생활', items: ['2615', '1f37b', '1f942', '1f377', '1f382', '1f35c', '1f37f', '1f697', '23f0', '1f4a1', '1f327_fe0f', '2744_fe0f', '26c4', '1f383', '1f30d', '26a1', '1f4f8', '1f3b6', '1f4b8'] }
 ];
 const STICKER_CODES = new Set(STICKER_GROUPS.flatMap(g => g.items));
 
@@ -3808,7 +3871,7 @@ function openGallery() {
     const photos = roomPhotos();
     document.getElementById('gallery-count').innerText = photos.length ? `${photos.length}장` : '';
     if (!photos.length) {
-        grid.innerHTML = '<div class="empty"><i class="fa-regular fa-images"></i><strong>아직 사진이 없어요</strong><span>최근 100개 메시지 안의 사진을 모아 보여 드려요.</span></div>';
+        grid.innerHTML = '<div class="empty"><i class="fa-regular fa-images"></i><strong>아직 사진이 없어요</strong><span>불러온 메시지 안의 사진을 모아 보여 드려요.</span></div>';
     } else {
         grid.innerHTML = '';
         photos.slice().reverse().forEach((p) => {

@@ -1022,7 +1022,7 @@ def main():
 
         print("[14] 큰 이모지·스티커·공감·축하 효과")
         db = seed()
-        msgs14 = {"-A0060": "😂", "-A0061": "👍🎉", "-A0062": "안녕 😂", "-A0063": "🫠",
+        msgs14 = {"-A0060": "😂", "-A0061": "👍🎉", "-A0062": "안녕 😂", "-A0063": "🧩",
                   "-A0064": "생일 축하해 🎂"}
         for k, t in msgs14.items():
             db["messages"]["-Room0001"][k] = {"senderId": "tester2", "senderName": "가짜아빠", "text": t, "timestamp": NOW - 500 + int(k[-1])}
@@ -1061,7 +1061,7 @@ def main():
         check("다른 공감을 누르면 바뀜(한 사람 하나)", r.get("tester1") == "wow")
         # 스티커
         page.click("#sticker-btn")
-        check("😊 버튼으로 스티커 창 열림", page.is_visible("#sticker-panel") and page.locator("#sticker-panel .sticker-grid[data-grid='0'] .sticker-pick").count() == 12
+        check("😊 버튼으로 스티커 창 열림", page.is_visible("#sticker-panel") and page.locator("#sticker-panel .sticker-grid[data-grid='0'] .sticker-pick").count() == 22
               and "CC BY 4.0" in page.inner_text("#sticker-panel"))
         page.click("#sticker-panel .sticker-tab[data-tab='3']")
         check("스티커 창 탭 바꾸기", page.locator("#sticker-panel .sticker-grid[data-grid='3'] .sticker-pick").first.is_visible())
@@ -1696,6 +1696,41 @@ def main():
               and attempt(page, "await database.ref('messages/-Self2').once('value')") == "PERMISSION_DENIED"
               and attempt(page, "await database.ref('memos/tester2').once('value')") == "PERMISSION_DENIED")
         check("잠근 뒤: 관리자는 다른 방 글은 그대로 읽음", attempt(page, "await database.ref('messages/-Room0001').once('value')") == "ok")
+        ctx.close()
+
+        print("[26] 이전 대화 더 보기·스티커 늘림")
+        db = seed()
+        db["rooms"]["-Room0009"] = {"title": "가짜 긴방", "createdBy": "tester2", "createdAt": NOW - 99_000_000, "lastMessage": "글 249", "lastTimestamp": NOW - 1000,
+                                    "members": {"tester1": True, "tester2": True}, "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"},
+                                    "membersJoinedAt": {"tester1": NOW - 99_000_000, "tester2": NOW - 99_000_000}, "readStatus": {"tester1": NOW}}
+        db["messages"]["-Room0009"] = {f"-B{i:04d}": {"senderId": "tester2" if i % 2 else "tester1", "senderName": "가짜아빠" if i % 2 else "가짜엄마",
+                                                       "text": f"글 {i}", "timestamp": NOW - 9_000_000 + i * 30_000} for i in range(250)}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1")
+        page.click("#room-item--Room0009"); page.wait_for_timeout(600)
+        rows = lambda: page.locator("#msg-box .msg-row").count()
+        check("처음엔 최근 100개 + '이전 대화 더 보기'", rows() == 100 and page.is_visible("#load-older-btn") and "글 150" in page.inner_text("#msg-box")
+              and "글 149" not in page.inner_text("#msg-box"))
+        check("처음엔 맨 아래가 보임", page.evaluate("(() => { const b = document.getElementById('msg-box'); return b.scrollHeight - b.scrollTop - b.clientHeight < 5; })()"))
+        page.click("#load-older-btn"); page.wait_for_timeout(500)
+        check("누르면 100개 더(200개), 보던 자리 유지", rows() == 200 and "글 50" in page.inner_text("#msg-box")
+              and page.evaluate("document.getElementById('msg-box').scrollTop") > 100)
+        page.evaluate("document.getElementById('msg-box').scrollTop = 0"); page.wait_for_timeout(600)
+        check("맨 위로 올리면 자동으로 더 불러옴 → 처음까지(250개, '대화의 처음')", rows() == 250 and not page.is_visible("#load-older-btn")
+              and "대화의 처음" in page.inner_text("#msg-box") and "글 0" in page.inner_text("#msg-box"))
+        page.evaluate("document.getElementById('msg-box').scrollTop = 300"); top = page.evaluate("document.getElementById('msg-box').scrollTop")
+        page.evaluate("database.ref('messages/-Room0009').push({senderId:'tester2', senderName:'가짜아빠', text:'새 글', timestamp: Date.now()})"); page.wait_for_timeout(400)
+        check("예전 글을 보는 중에 새 글이 와도 보던 자리 유지", abs(page.evaluate("document.getElementById('msg-box').scrollTop") - top) < 5 and "새 글" in page.inner_text("#msg-box"))
+        send(page, "내가 보낸 글"); page.wait_for_timeout(300)
+        page.evaluate("backToRoomList()"); page.click("#room-item--Room0009"); page.wait_for_timeout(500)
+        check("방에 다시 들어오면 다시 최근 100개부터", rows() == 100)
+        page.click("#sticker-btn")
+        check("스티커 탭 6개(동물·생활 추가), 모두 147개", page.locator("#sticker-panel .sticker-tab").count() == 6
+              and page.locator("#sticker-panel .sticker-pick").count() == 147)
+        page.click("#sticker-panel .sticker-tab[data-tab='4']"); page.locator("#sticker-panel .sticker-grid[data-grid='4'] .sticker-pick").first.click(); page.wait_for_timeout(300)
+        st = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0009"].values() if m.get("type") == "sticker"]
+        check("동물 스티커 보내기", len(st) == 1 and st[0]["sticker"] == "1f415")
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
         # 일반 회원은 관리자 아님

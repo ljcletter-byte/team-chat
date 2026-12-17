@@ -738,7 +738,9 @@ button.settings-row:hover { background: var(--fill); }
 
 /* 스티커 창 */
 .sticker-panel { background: var(--surface); border-top: 1px solid var(--border); padding: .375rem .5rem .25rem; flex-shrink: 0; }
-.sticker-tabs { display: flex; gap: .25rem; margin-bottom: .25rem; }
+.sticker-tabs { display: flex; gap: .25rem; margin-bottom: .25rem; overflow-x: auto; scrollbar-width: none; }
+.sticker-tabs::-webkit-scrollbar { display: none; }
+.sticker-tab { flex-shrink: 0; }
 .sticker-tab { padding: .375rem .75rem; border-radius: 999px; font-size: .8125rem; font-weight: 700; color: var(--text-sub); }
 .sticker-tab.active { background: var(--accent-soft); color: var(--accent-text); }
 .sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr)); gap: .125rem; max-height: 11.5rem; overflow-y: auto; }
@@ -968,3 +970,8 @@ button.msg-unread:hover { text-decoration: underline; }
 #memo-pin-btn.active { color: var(--accent); }
 .memo-input { width: 100%; min-height: 50dvh; resize: vertical; border: none; outline: none; background: var(--surface-2); border-radius: 12px; padding: .875rem 1rem; font: inherit; font-size: 1rem; line-height: 1.6; color: var(--text); }
 .memo-foot { display: flex; justify-content: space-between; gap: .5rem; font-size: .75rem; color: var(--text-muted); margin-top: .375rem; }
+
+/* 이전 대화 더 보기 */
+.load-older { display: flex; justify-content: center; padding: .5rem 0 .75rem; }
+.load-older button { height: 2rem; padding: 0 .875rem; border-radius: 999px; background: var(--chat-chip); color: var(--chat-chip-text); font-size: .8125rem; font-weight: 600; }
+.load-older.end { font-size: .75rem; color: var(--chat-meta); }

@@ -1393,7 +1393,7 @@ def main():
         check("입력칸: ＋ 버튼, 스티커 버튼은 입력칸 안", page.is_visible("#plus-btn") and page.locator(".input-wrap #sticker-btn").count() == 1 and not page.is_visible("#plus-panel"))
         page.click("#plus-btn")
         items = [x.strip() for x in page.locator("#plus-panel .plus-item").all_inner_texts()]
-        check("＋ 메뉴: 앨범·카메라·파일·위치·투표·일정·공지·사진 모음", items == ["앨범", "카메라", "파일", "위치", "투표", "일정", "공지", "사진 모음"], str(items))
+        check("＋ 메뉴: 앨범·카메라·파일·위치·체크리스트·투표·일정·공지·사진 모음", items == ["앨범", "카메라", "파일", "위치", "체크리스트", "투표", "일정", "공지", "사진 모음"], str(items))
         page.click("#sticker-btn")
         check("스티커를 열면 ＋ 메뉴는 닫힘", page.is_visible("#sticker-panel") and not page.is_visible("#plus-panel"))
         page.click("#plus-btn")
@@ -1731,6 +1731,59 @@ def main():
         st = [m for m in page.evaluate("__fakeDump()")["messages"]["-Room0009"].values() if m.get("type") == "sticker"]
         check("동물 스티커 보내기", len(st) == 1 and st[0]["sticker"] == "1f415")
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        print("[27] 가족 공용 체크리스트")
+        db = seed()
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        page.click("#plus-btn"); page.click("#plus-panel .plus-item:has-text('체크리스트')")
+        check("＋ → 체크리스트 창(아직 없음)", page.is_visible("#checklist-modal") and "아직 체크리스트가 없어요" in page.inner_text("#checklist-body"))
+        page.fill("#cl-new-title", "<b>설날</b> 장보기"); page.click("#checklist-body .cl-new .btn-primary"); page.wait_for_timeout(400)
+        dump = page.evaluate("__fakeDump()")
+        lists = dump["rooms"]["-Room0001"].get("checklists") or {}
+        lid = list(lists)[0] if lists else ""
+        check("만들기 → 방에 저장·대화에 카드·미리보기", len(lists) == 1 and lists[lid]["title"] == "<b>설날</b> 장보기"
+              and any(m.get("type") == "checklist" and m.get("listId") == lid for m in dump["messages"]["-Room0001"].values())
+              and dump["rooms"]["-Room0001"]["lastMessage"] == "📋 체크리스트: <b>설날</b> 장보기")
+        check("만든 뒤 바로 항목 쓰기 화면", page.is_visible("#cl-new-item") and page.inner_text("#checklist-modal-title") == "<b>설날</b> 장보기")
+        for x in ["두부 2모", "대파", "<img src=x onerror=window.__pwned=1>"]:
+            page.fill("#cl-new-item", x); page.keyboard.press("Enter"); page.wait_for_timeout(250)
+        check("항목 3개 추가(글자 그대로)", page.locator("#checklist-body .cl-item").count() == 3 and "<img src=x" in page.inner_text("#checklist-body")
+              and page.evaluate("window.__pwned") is None)
+        page.locator("#checklist-body .cl-item").first.locator(".cl-check").click(); page.wait_for_timeout(300)
+        items = (page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["checklists"][lid].get("items") or {}).values()
+        check("체크하면 누가 했는지 저장·체크한 항목은 아래로", any(i["text"] == "두부 2모" and i["done"] and i["doneByName"] == "가짜엄마" for i in items)
+              and "두부 2모" in page.locator("#checklist-body .cl-item").last.inner_text() and page.locator("#checklist-body .cl-item.done").count() == 1)
+        page.evaluate("closeChecklist()")
+        card = page.locator("#msg-box .checklist-card")
+        check("대화 속 카드: 진행 1/3·항목 미리보기", card.count() == 1 and "1 / 3 완료" in card.inner_text() and "대파" in card.inner_text())
+        page.evaluate(f"database.ref('rooms/-Room0001/checklists/{lid}/items').push({{text:'아빠가 넣은 귤', done:false, by:'tester2', byName:'가짜아빠', at: Date.now()}})"); page.wait_for_timeout(400)
+        check("다른 사람이 넣은 항목도 카드에 바로", "1 / 4 완료" in card.inner_text())
+        card.locator(".cl-open").click(); page.wait_for_timeout(200)
+        check("카드 '열기' → 그 체크리스트", page.is_visible("#checklist-modal") and "아빠가 넣은 귤" in page.inner_text("#checklist-body"))
+        page.evaluate("window.confirm = () => true")
+        page.click("#checklist-body .cl-actions .btn:has-text('체크한 항목 지우기')"); page.wait_for_timeout(300)
+        check("체크한 항목 지우기", page.locator("#checklist-body .cl-item").count() == 3 and "두부 2모" not in page.inner_text("#checklist-body"))
+        page.locator("#checklist-body .cl-item").first.locator(".cl-del").click(); page.wait_for_timeout(300)
+        check("항목 하나 지우기", page.locator("#checklist-body .cl-item").count() == 2)
+        page.click("#checklist-back"); page.wait_for_timeout(100)
+        check("뒤로 → 목록(진행 0/2)", page.locator("#checklist-body .cl-row").count() == 1 and "0/2" in page.inner_text("#checklist-body .cl-row"))
+        page.locator("#checklist-body .cl-row").click(); page.click("#checklist-body .cl-actions .btn:has-text('체크리스트 삭제')"); page.wait_for_timeout(300)
+        check("체크리스트 삭제 → 카드는 '지워진 체크리스트'", not (page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("checklists") or {})
+              and "지워진 체크리스트" in page.inner_text("#msg-box .checklist-card"))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        db, acc = linked_seed()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester1"); enter_room(page)
+        page.evaluate("openChecklist()"); page.fill("#cl-new-title", "잠근 뒤 목록"); page.click("#checklist-body .cl-new .btn-primary"); page.wait_for_timeout(400)
+        page.fill("#cl-new-item", "우유"); page.keyboard.press("Enter"); page.wait_for_timeout(300)
+        page.locator("#checklist-body .cl-item .cl-check").first.click(); page.wait_for_timeout(300)
+        r = page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("checklists") or {}
+        check("잠근 뒤: 체크리스트 만들기·항목·체크 됨", len(r) == 1 and any(i.get("done") for l in r.values() for i in (l.get("items") or {}).values())
+              and not page.evaluate("window.__fakeStats.denied"))
         ctx.close()
 
         # 일반 회원은 관리자 아님

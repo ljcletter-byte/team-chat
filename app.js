@@ -1654,6 +1654,7 @@ async function enterChatRoom(roomId, roomTitle) {
                     ${selfRoom ? '' : '<button class="menu-item" onclick="closeChatMenu(); toggleInviteMemberModal()"><i class="fa-solid fa-user-plus"></i>대화상대 초대</button>'}
                     <button class="menu-item" onclick="closeChatMenu(); openNoticeEditor()"><i class="fa-solid fa-bullhorn"></i>공지 쓰기</button>
                     <button class="menu-item" onclick="closeChatMenu(); openPollCreator()"><i class="fa-solid fa-square-poll-horizontal"></i>투표 만들기</button>
+                    <button class="menu-item" onclick="closeChatMenu(); openChecklist()"><i class="fa-solid fa-list-check"></i>체크리스트</button>
                     <button class="menu-item" onclick="closeChatMenu(); openMessageSearch()"><i class="fa-solid fa-magnifying-glass"></i>대화 검색</button>
                     <button class="menu-item" onclick="closeChatMenu(); openGallery()"><i class="fa-regular fa-images"></i>사진 모아보기</button>
                     <button class="menu-item" onclick="closeChatMenu(); toggleScheduleModal()"><i class="fa-regular fa-calendar"></i>함께 보는 일정</button>
@@ -1779,7 +1780,7 @@ function listenMessages(roomId, keepLimit) {
 
                 // 📱 2) 팝업 알림 (PC & 안드로이드 완벽 대응)
         if ('Notification' in window && Notification.permission === 'granted') {
-            const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : (msg.type === 'location' ? '📍 위치를 보냈습니다.' : (msg.type === 'sticker' ? '😊 스티커를 보냈습니다.' : (msg.type === 'poll' ? `📊 투표: ${pollQuestion(msg)}` : '새 메시지가 도착했습니다.')))));
+            const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : (msg.type === 'location' ? '📍 위치를 보냈습니다.' : (msg.type === 'sticker' ? '😊 스티커를 보냈습니다.' : (msg.type === 'poll' ? `📊 투표: ${pollQuestion(msg)}` : (msg.type === 'checklist' ? `📋 체크리스트: ${String(msg.title || '')}` : '새 메시지가 도착했습니다.'))))));
             const title = `${msg.senderName || '새 메시지'}님의 메시지`;
             const options = {
                 body: notifyBody,
@@ -1923,6 +1924,8 @@ function listenMessages(roomId, keepLimit) {
                 contentHtml = renderSticker(msg.sticker);
             } else if (msg.type === 'poll') {
                 contentHtml = renderPoll(msgId, msg, isMe);
+            } else if (msg.type === 'checklist') {
+                contentHtml = `<div class="bubble bubble-target checklist-card" data-list="${escapeHtml(String(msg.listId || ''))}">${checklistCardInner(msg.listId, msg.title)}</div>`;
             } else if (!replyQuoteHtml && emojiOnlyCount(msg.text) > 0) {
                 contentHtml = renderBigEmoji(msg.text);
             } else if (msg.type === 'file') {
@@ -1945,10 +1948,10 @@ function listenMessages(roomId, keepLimit) {
                 text: msg.isDeleted ? '' : (msg.type === 'sticker' ? stickerChar(msg.sticker) : msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
                 imgSrc: (!msg.isDeleted && isImageMsg && imgSrc) ? imgSrc : '',
                 timestamp: msg.timestamp || 0,
-                searchText: msg.isDeleted ? '' : (msg.type === 'poll' ? pollQuestion(msg) : String(msg.text || msg.fileName || '')),
+                searchText: msg.isDeleted ? '' : (msg.type === 'checklist' ? String(msg.title || '') : msg.type === 'poll' ? pollQuestion(msg) : String(msg.text || msg.fileName || '')),
                 noticeText: (!msg.isDeleted && !msg.type && typeof msg.text === 'string') ? msg.text : '',
                 pollNotice: (!msg.isDeleted && msg.type === 'poll') ? `📊 투표: ${pollQuestion(msg)} — 대화방에서 투표해 주세요` : '',
-                replyText: msg.type === 'poll' ? `📊 ${pollQuestion(msg)}` : msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
+                replyText: msg.type === 'checklist' ? `📋 ${String(msg.title || '체크리스트')}` : msg.type === 'poll' ? `📊 ${pollQuestion(msg)}` : msg.type === 'sticker' ? `${stickerChar(msg.sticker)} 스티커` : msg.type === 'location' ? '📍 위치' : (msg.text || msg.fileName || (isImageMsg ? '사진' : '첨부 메시지')),
                 isMe,
                 isDeleted: !!msg.isDeleted,
                 editable: isMe && !msg.isDeleted && !msg.type && typeof msg.text === 'string' && (Date.now() - (msg.timestamp || 0)) < EDIT_WINDOW_MS,
@@ -2513,7 +2516,219 @@ const NOTICE_MAX = 300;
 
 function onRoomDataChanged(room) {
     renderNotice();
+    updateChecklistViews();
     if (typeof renderEventBanner === 'function') renderEventBanner(room.schedules);
+}
+
+// ==========================================
+// 📋 가족 공용 체크리스트 (rooms/{방}/checklists/{id} = {title, createdBy, createdByName, createdAt, items/{id} = {text, done, by, byName, at, doneBy, doneByName}})
+// 방 사람 누구나 항목 추가·체크·지우기. 방 정보 듣기(currentRoomData)로 실시간 반영.
+// ==========================================
+const CHECKLIST_TITLE_MAX = 50;
+const CHECKLIST_ITEM_MAX = 100;
+const CHECKLIST_ITEMS_LIMIT = 100;
+let openChecklistId = null;
+let justCreatedChecklist = null;
+
+function roomChecklists() {
+    const c = currentRoomData && currentRoomData.checklists;
+    return (c && typeof c === 'object') ? c : {};
+}
+function checklistItems(list) {
+    const it = list && list.items && typeof list.items === 'object' ? list.items : {};
+    return Object.keys(it).map(id => ({ id, ...(it[id] || {}) }))
+        .filter(x => typeof x.text === 'string')
+        .sort((a, b) => ((a.done === true) - (b.done === true)) || ((a.at || 0) - (b.at || 0)));
+}
+function checklistCardInner(listId, fallbackTitle) {
+    const list = roomChecklists()[listId];
+    if (!currentRoomData) return `<div class="cl-head"><i class="fa-solid fa-list-check"></i> 체크리스트</div><div class="cl-title"></div><div class="cl-sub">불러오는 중…</div>`;
+    if (!list) return `<div class="cl-head"><i class="fa-solid fa-list-check"></i> 체크리스트</div><div class="cl-title">${escapeHtml(String(fallbackTitle || ''))}</div><div class="cl-sub">지워진 체크리스트예요.</div>`;
+    const items = checklistItems(list);
+    const done = items.filter(x => x.done === true).length;
+    const pct = items.length ? Math.round(done * 100 / items.length) : 0;
+    const preview = items.slice(0, 4).map(x => `<li class="${x.done === true ? 'done' : ''}"><i class="fa-${x.done === true ? 'solid fa-square-check' : 'regular fa-square'}"></i><span>${escapeHtml(x.text.slice(0, CHECKLIST_ITEM_MAX))}</span></li>`).join('');
+    return `<div class="cl-head"><i class="fa-solid fa-list-check"></i> 체크리스트</div>
+        <div class="cl-title">${escapeHtml(String(list.title || '').slice(0, CHECKLIST_TITLE_MAX))}</div>
+        <div class="cl-progress"><span style="width:${pct}%"></span></div>
+        <div class="cl-sub">${items.length ? `${done} / ${items.length} 완료` : '아직 항목이 없어요'}</div>
+        ${preview ? `<ul class="cl-preview">${preview}</ul>` : ''}${items.length > 4 ? `<div class="cl-sub">외 ${items.length - 4}개</div>` : ''}
+        <button class="btn btn-soft btn-sm cl-open" onclick="openChecklist(${jsArg(String(listId || ''))})">열기</button>`;
+}
+
+function updateChecklistViews() {
+    document.querySelectorAll('#msg-box .checklist-card').forEach(card => {
+        card.innerHTML = checklistCardInner(card.dataset.list, card.querySelector('.cl-title')?.innerText);
+    });
+    const modal = document.getElementById('checklist-modal');
+    if (modal && modal.style.display === 'flex') renderChecklistModal();
+}
+
+function openChecklist(listId) {
+    if (!currentRoomId) return;
+    openChecklistId = listId || null;
+    const modal = document.getElementById('checklist-modal');
+    if (!modal) return;
+    renderChecklistModal();
+    modal.style.display = 'flex';
+}
+function closeChecklist() {
+    const modal = document.getElementById('checklist-modal');
+    if (modal) modal.style.display = 'none';
+    openChecklistId = null;
+}
+
+function renderChecklistModal() {
+    const body = document.getElementById('checklist-body');
+    const titleEl = document.getElementById('checklist-modal-title');
+    const backBtn = document.getElementById('checklist-back');
+    if (!body) return;
+    const lists = roomChecklists();
+    if (openChecklistId && !lists[openChecklistId]) {
+        // 방금 만든 것은 방 정보가 따라올 때까지 잠깐 기다림
+        if (justCreatedChecklist && justCreatedChecklist.id === openChecklistId && Date.now() - justCreatedChecklist.at < 5000) {
+            body.innerHTML = '<div class="cl-sub">불러오는 중…</div>';
+            return;
+        }
+        openChecklistId = null;
+    }
+    if (!openChecklistId) {
+        titleEl.innerText = '체크리스트';
+        backBtn.style.visibility = 'hidden';
+        const ids = Object.keys(lists).sort((a, b) => (lists[b].createdAt || 0) - (lists[a].createdAt || 0));
+        body.innerHTML = `<div class="cl-new"><input type="text" id="cl-new-title" class="field" maxlength="${CHECKLIST_TITLE_MAX}" placeholder="새 체크리스트 이름 (예: 설날 장보기)" onkeydown="if(event.key==='Enter') createChecklist()">
+            <button class="btn btn-primary" onclick="createChecklist()">만들기</button></div>
+            <div class="cl-list"></div>`;
+        const box = body.querySelector('.cl-list');
+        if (!ids.length) box.innerHTML = '<div class="empty"><i class="fa-solid fa-list-check"></i><strong>아직 체크리스트가 없어요</strong><span>장보기·준비물을 함께 적고 체크해 보세요.</span></div>';
+        ids.forEach(id => {
+            const items = checklistItems(lists[id]);
+            const done = items.filter(x => x.done === true).length;
+            const row = document.createElement('button');
+            row.className = 'cl-row';
+            row.innerHTML = `<i class="fa-solid fa-list-check"></i><span class="cl-row-title"></span><span class="cl-row-count">${done}/${items.length}</span><i class="fa-solid fa-chevron-right"></i>`;
+            row.querySelector('.cl-row-title').innerText = String(lists[id].title || '').slice(0, CHECKLIST_TITLE_MAX);
+            row.onclick = () => { openChecklistId = id; renderChecklistModal(); };
+            box.appendChild(row);
+        });
+        return;
+    }
+    const list = lists[openChecklistId];
+    titleEl.innerText = String(list.title || '').slice(0, CHECKLIST_TITLE_MAX);
+    backBtn.style.visibility = 'visible';
+    const items = checklistItems(list);
+    const keepInput = document.getElementById('cl-new-item');
+    const typed = keepInput ? keepInput.value : '';
+    const hadFocus = keepInput && document.activeElement === keepInput;
+    body.innerHTML = `<div class="cl-sub" style="margin-bottom:.5rem">${escapeHtml(String(list.createdByName || ''))} 님이 만듦 · ${items.filter(x => x.done === true).length} / ${items.length} 완료</div>
+        <ul class="cl-items"></ul>
+        <div class="cl-new"><input type="text" id="cl-new-item" class="field" maxlength="${CHECKLIST_ITEM_MAX}" placeholder="항목 추가 (예: 두부 2모)" onkeydown="if(event.key==='Enter') addChecklistItem()">
+            <button class="btn btn-primary" onclick="addChecklistItem()" aria-label="항목 추가"><i class="fa-solid fa-plus"></i></button></div>
+        <div class="cl-actions">
+            <button class="btn btn-secondary btn-sm" onclick="clearDoneChecklistItems()">체크한 항목 지우기</button>
+            <button class="btn btn-secondary btn-sm danger-text" onclick="deleteChecklist()">체크리스트 삭제</button>
+        </div>`;
+    const ul = body.querySelector('.cl-items');
+    if (!items.length) ul.innerHTML = '<li class="cl-empty">아래에 항목을 적어 주세요.</li>';
+    items.forEach(x => {
+        const li = document.createElement('li');
+        li.className = `cl-item${x.done === true ? ' done' : ''}`;
+        li.innerHTML = `<button class="cl-check" aria-label="${x.done === true ? '체크 풀기' : '체크하기'}"><i class="fa-${x.done === true ? 'solid fa-square-check' : 'regular fa-square'}"></i></button>
+            <div class="cl-item-body"><div class="cl-item-text"></div><div class="cl-item-by"></div></div>
+            <button class="icon-btn cl-del" aria-label="항목 지우기"><i class="fa-solid fa-xmark"></i></button>`;
+        li.querySelector('.cl-item-text').innerText = x.text.slice(0, CHECKLIST_ITEM_MAX);
+        li.querySelector('.cl-item-by').innerText = x.done === true && x.doneByName ? `✔ ${x.doneByName}` : (x.byName || '');
+        li.querySelector('.cl-check').onclick = () => toggleChecklistItem(x.id, x.done !== true);
+        li.querySelector('.cl-item-body').onclick = () => toggleChecklistItem(x.id, x.done !== true);
+        li.querySelector('.cl-del').onclick = () => deleteChecklistItem(x.id);
+        ul.appendChild(li);
+    });
+    const input = document.getElementById('cl-new-item');
+    if (input) { input.value = typed; if (hadFocus) input.focus(); }
+}
+
+async function createChecklist() {
+    if (!currentRoomId || !currentUser) return;
+    const input = document.getElementById('cl-new-title');
+    const title = (input?.value || '').trim().slice(0, CHECKLIST_TITLE_MAX);
+    if (!title) return alert('체크리스트 이름을 적어 주세요.');
+    const roomId = currentRoomId;
+    const now = Date.now();
+    try {
+        const ref = database.ref(`rooms/${roomId}/checklists`).push();
+        justCreatedChecklist = { id: ref.key, at: now };
+        await ref.set({ title, createdBy: currentUser.id, createdByName: currentUser.name, createdAt: now });
+        await database.ref(`messages/${roomId}`).push({ senderId: currentUser.id, senderName: currentUser.name, type: 'checklist', listId: ref.key, title, timestamp: now });
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: roomPreview(roomId, `📋 체크리스트: ${title}`), lastTimestamp: now });
+        openChecklistId = ref.key;
+        renderChecklistModal();
+        setTimeout(() => document.getElementById('cl-new-item')?.focus(), 300);
+    } catch (e) {
+        console.error('체크리스트 만들기 실패:', e);
+        alert('체크리스트를 만들지 못했습니다.');
+    }
+}
+
+async function addChecklistItem() {
+    if (!currentRoomId || !currentUser || !openChecklistId) return;
+    const input = document.getElementById('cl-new-item');
+    const text = (input?.value || '').trim().slice(0, CHECKLIST_ITEM_MAX);
+    if (!text) return;
+    if (checklistItems(roomChecklists()[openChecklistId]).length >= CHECKLIST_ITEMS_LIMIT) return alert(`항목은 ${CHECKLIST_ITEMS_LIMIT}개까지 넣을 수 있어요.`);
+    try {
+        input.value = '';
+        await database.ref(`rooms/${currentRoomId}/checklists/${openChecklistId}/items`).push({ text, done: false, by: currentUser.id, byName: currentUser.name, at: Date.now() });
+        input.focus();
+    } catch (e) {
+        console.error('항목 추가 실패:', e);
+        alert('항목을 넣지 못했습니다.');
+    }
+}
+
+async function toggleChecklistItem(itemId, done) {
+    if (!currentRoomId || !currentUser || !openChecklistId) return;
+    try {
+        await database.ref(`rooms/${currentRoomId}/checklists/${openChecklistId}/items/${itemId}`).update(
+            done ? { done: true, doneBy: currentUser.id, doneByName: currentUser.name } : { done: false, doneBy: null, doneByName: null });
+    } catch (e) {
+        console.error('체크 실패:', e);
+    }
+}
+
+async function deleteChecklistItem(itemId) {
+    if (!currentRoomId || !openChecklistId) return;
+    try {
+        await database.ref(`rooms/${currentRoomId}/checklists/${openChecklistId}/items/${itemId}`).remove();
+    } catch (e) {
+        console.error('항목 지우기 실패:', e);
+    }
+}
+
+async function clearDoneChecklistItems() {
+    if (!currentRoomId || !openChecklistId) return;
+    const done = checklistItems(roomChecklists()[openChecklistId]).filter(x => x.done === true);
+    if (!done.length) return alert('체크한 항목이 없어요.');
+    if (!confirm(`체크한 항목 ${done.length}개를 지울까요?`)) return;
+    const updates = {};
+    done.forEach(x => { updates[`items/${x.id}`] = null; });
+    try {
+        await database.ref(`rooms/${currentRoomId}/checklists/${openChecklistId}`).update(updates);
+    } catch (e) {
+        console.error('체크한 항목 지우기 실패:', e);
+    }
+}
+
+async function deleteChecklist() {
+    if (!currentRoomId || !openChecklistId) return;
+    const list = roomChecklists()[openChecklistId] || {};
+    if (!confirm(`'${String(list.title || '')}' 체크리스트를 지울까요? 모두에게서 사라져요.`)) return;
+    try {
+        await database.ref(`rooms/${currentRoomId}/checklists/${openChecklistId}`).remove();
+        openChecklistId = null;
+        renderChecklistModal();
+    } catch (e) {
+        console.error('체크리스트 삭제 실패:', e);
+    }
 }
 
 // 공지는 최대 10개: rooms/{방}/notices/{id} = {text, byId, byName, at}. 예전 한 개짜리 rooms/{방}/notice도 함께 보여 줌(id 'legacy').

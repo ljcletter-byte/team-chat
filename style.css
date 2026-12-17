@@ -975,3 +975,41 @@ button.msg-unread:hover { text-decoration: underline; }
 .load-older { display: flex; justify-content: center; padding: .5rem 0 .75rem; }
 .load-older button { height: 2rem; padding: 0 .875rem; border-radius: 999px; background: var(--chat-chip); color: var(--chat-chip-text); font-size: .8125rem; font-weight: 600; }
 .load-older.end { font-size: .75rem; color: var(--chat-meta); }
+
+/* 체크리스트 */
+.checklist-card { width: 15.5rem; max-width: 100%; }
+.msg-row.me .checklist-card { background: var(--bubble-other) !important; color: var(--bubble-other-text) !important; border: 1px solid var(--accent); }
+.cl-head { font-size: .8125rem; font-weight: 700; color: var(--accent-text); }
+.cl-title { font-weight: 700; font-size: 1rem; margin: .125rem 0 .375rem; word-break: break-word; }
+.cl-progress { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.cl-progress span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.cl-sub { font-size: .75rem; color: var(--text-muted); margin-top: .25rem; }
+.cl-preview { list-style: none; margin: .5rem 0 0; padding: 0; font-size: .875rem; }
+.cl-preview li { display: flex; gap: .375rem; align-items: baseline; padding: .125rem 0; }
+.cl-preview li i { color: var(--text-muted); }
+.cl-preview li.done span { text-decoration: line-through; color: var(--text-muted); }
+.cl-preview li.done i { color: var(--accent); }
+.cl-open { width: 100%; margin-top: .5rem; }
+.checklist-modal-card { max-width: 520px; }
+.checklist-modal-card .modal-head .modal-title { flex: 1; margin: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-new { display: flex; gap: .5rem; margin: .5rem 0; }
+.cl-new .field { flex: 1; min-width: 0; margin: 0; }
+.cl-new .btn { flex-shrink: 0; }
+.cl-list { display: flex; flex-direction: column; max-height: 55dvh; overflow-y: auto; }
+.cl-row { display: flex; align-items: center; gap: .625rem; padding: .875rem .25rem; border-bottom: 1px solid var(--border); text-align: left; background: none; }
+.cl-row > .fa-list-check { color: var(--accent); }
+.cl-row-title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-row-count { font-size: .8125rem; color: var(--text-muted); }
+.cl-row .fa-chevron-right { color: var(--text-muted); font-size: .75rem; }
+.cl-items { list-style: none; margin: 0; padding: 0; max-height: 45dvh; overflow-y: auto; }
+.cl-item { display: flex; align-items: center; gap: .5rem; padding: .375rem 0; border-bottom: 1px solid var(--border); }
+.cl-check { width: 2.5rem; height: 2.5rem; font-size: 1.375rem; color: var(--text-muted); flex-shrink: 0; }
+.cl-item.done .cl-check { color: var(--accent); }
+.cl-item-body { flex: 1; min-width: 0; cursor: pointer; }
+.cl-item-text { font-size: 1rem; word-break: break-word; }
+.cl-item.done .cl-item-text { text-decoration: line-through; color: var(--text-muted); }
+.cl-item-by { font-size: .75rem; color: var(--text-muted); }
+.cl-del { color: var(--text-muted); }
+.cl-empty { color: var(--text-muted); font-size: .875rem; padding: .75rem 0; }
+.cl-actions { display: flex; justify-content: space-between; gap: .5rem; margin-top: .5rem; }
+.danger-text { color: var(--danger); }

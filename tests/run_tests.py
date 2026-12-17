@@ -1786,6 +1786,41 @@ def main():
               and not page.evaluate("window.__fakeStats.denied"))
         ctx.close()
 
+        print("[28] @이름 부르기")
+        db = seed()
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        page.click("#chat-input-text"); page.keyboard.type("저녁 같이 먹어요 @")
+        opts = page.locator("#mention-suggest .mention-option")
+        check("@ 를 치면 방 사람 목록(나 빼고 + 모두)", page.is_visible("#mention-suggest") and opts.count() == 3
+              and "가짜아빠" in page.inner_text("#mention-suggest") and "가짜엄마" not in page.inner_text("#mention-suggest") and "모두에게" in page.inner_text("#mention-suggest"))
+        page.keyboard.type("가짜아")
+        check("글자를 더 치면 좁혀짐", opts.count() == 1 and "가짜아빠" in opts.first.inner_text())
+        opts.first.click()
+        check("고르면 '@가짜아빠 ' 들어감", page.input_value("#chat-input-text") == "저녁 같이 먹어요 @가짜아빠 " and not page.is_visible("#mention-suggest"))
+        page.keyboard.type("https://example.com/@가짜아빠 확인")
+        page.keyboard.press("Enter"); page.wait_for_timeout(400)
+        m = [x for x in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values() if "저녁 같이" in str(x.get("text"))][0]
+        check("보낸 글에 부른 사람 저장", m.get("mentions") == {"tester2": True} and not m.get("mentionAll"))
+        row = page.locator("#msg-box .msg-row").last
+        check("말풍선에서 @이름 강조, 주소 링크는 그대로", row.locator(".mention").count() >= 1 and row.locator("a.msg-link").count() == 1
+              and row.locator("a.msg-link").get_attribute("href").startswith("https://example.com/"))
+        page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'@가짜엄마 <b>전화</b> 줘요', mentions:{tester1:true}, timestamp: Date.now()})")
+        page.wait_for_timeout(400)
+        last = page.locator("#msg-box .msg-row").last
+        check("나를 부른 글은 테두리 강조·글자 그대로", "mention-me" in (last.get_attribute("class") or "") and last.locator(".mention.me").count() == 1
+              and "<b>전화</b>" in last.inner_text())
+        page.evaluate("toggleRoomMute('-Room0001'); window.__sounds = 0; playNotificationSound = () => { window.__sounds++; }; 0")
+        page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'그냥 글', timestamp: Date.now()})"); page.wait_for_timeout(300)
+        page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'@모두 모여요', mentionAll: true, timestamp: Date.now()})"); page.wait_for_timeout(300)
+        check("알림 끈 방이어도 나를 부르면(@모두 포함) 알림", page.evaluate("window.__sounds") == 1)
+        page.evaluate("toggleRoomMute('-Room0001'); backToRoomList()"); page.wait_for_timeout(200)
+        page.evaluate("database.ref('rooms/-Room0001/readStatus/tester1').set(Date.now() - 1); database.ref('messages/-Room0001').push({senderId:'tester3', senderName:'가짜동생', text:'@가짜엄마 숙제 봐 주세요', mentions:{tester1:true}, timestamp: Date.now() + 5}); database.ref('rooms/-Room0001').update({lastTimestamp: Date.now() + 5})")
+        page.wait_for_timeout(600)
+        check("대화 목록: 나를 부른 안 읽은 글이 있으면 @ 표시", page.locator("#room-item--Room0001 .mention-badge").count() == 1)
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

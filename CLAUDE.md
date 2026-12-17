@@ -81,6 +81,10 @@
   (목록 ↔ 한 목록: 항목 추가·체크(누가 했는지)·지우기, 체크한 항목 지우기, 체크리스트 삭제 — 방 사람 누구나). 만들면 메시지 type:'checklist'
   + listId·title 카드(진행 막대·미리보기 4개·열기). 카드와 창은 방 정보 듣기(currentRoomData)로 실시간(updateChecklistViews ← onRoomDataChanged).
   규칙 추가 없음(rooms 방 사람 쓰기). rooms는 회원 누구나 읽을 수 있는 자리라 다른 방 사람도 기술적으로는 읽을 수 있음(일정과 같음).
+- @이름 부르기(2026-12-18): 입력칸에 @ → #mention-suggest(방 사람·"모두", updateMentionSuggest/insertMention, 나와의 채팅에선 안 뜸).
+  보낼 때·고칠 때 collectMentions가 글 속 "@이름"으로 mentions/{아이디}=true, "@모두"면 mentionAll=true. 말풍선은 renderMessageText가
+  원문을 먼저 나눠 .mention 강조(내 이름은 .me) + 나머지는 linkifyText. 나를 부른 글은 .msg-row.mention-me 테두리, 알림 끈 방이어도 소리·알림
+  ("…님이 나를 불렀어요"), 대화 목록에 @ 표시(getUnreadCount가 unreadCache[방].mention). 검색 중 표시는 강조 없이 글자만.
 - 이전 대화 더 보기(2026-12-18): listenMessages가 limitToLast(messageLimit + 1)로 하나 더 받아 "더 있음"(messagesHaveMore)을 앎.
   처음 100개, 맨 위 "이전 대화 더 보기"(#load-older-btn)나 맨 위까지 올리면 100개씩 더(loadOlderMessages, 최대 1000개 MESSAGE_MAX), 보던 자리 유지.
   들어오기 전(myJoinedAt) 메시지만 남았으면 "더 있음"으로 안 침. 아래를 보던 중이면 새 글에 맨 아래로, 예전 글을 보던 중이면 자리 유지.
@@ -184,7 +188,8 @@
 - messages/{방ID}/{메시지ID}: senderId(시스템 메시지는 system), senderName, timestamp와 종류별 내용 —
   글은 text, 사진은 type:'image' + imageUrl·content, 파일은 type:'file' + fileName·fileSize·fileData. 답장은 replyTo(id·senderName·text).
   위치는 type:'location' + lat·lng(소수 6자리)·accuracy(m). lastMessage는 "📍 위치를 보냈습니다."
-  여러 장 사진은 album(묶음 번호), 수정한 글은 editedAt, 전달한 것은 forwarded:true.
+  여러 장 사진은 album(묶음 번호), 수정한 글은 editedAt, 전달한 것은 forwarded:true, 부른 사람은 mentions/{아이디}·mentionAll.
+  체크리스트 카드는 type:'checklist' + listId·title.
   스티커는 type:'sticker' + sticker(코드). 공감은 메시지 아래 reactions/{아이디}. 투표는 type:'poll' + question·options·closed·votes/{아이디}.
 - memos/{아이디}/{메모ID}: text, createdAt, updatedAt, pinned (나만 보는 메모).
 - invites/{코드}: code, groupId, createdBy, createdAt, isUsed, usedBy.
@@ -268,3 +273,4 @@
 - 2026-12-18 사용자가 파일·메모·나와의 채팅 등 최근 기능이 제대로 작동한다고 확인(메모 규칙 포함 최신 규칙이 게시된 것으로 보임).
 - 2026-12-18 이전 대화 더 보기(위로 올리면 100개씩, 최대 1000개, 보던 자리 유지), 스티커 147개(동물·생활 탭 추가). 시험 443개.
 - 2026-12-18 가족 공용 체크리스트(＋·⋯ 메뉴, 대화 속 카드 실시간, 누가 체크했는지 표시). 시험 457개.
+- 2026-12-18 @이름 부르기(입력 도우미·강조·알림 끈 방에서도 알림·목록 @ 표시). 시험 466개.

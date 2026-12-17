@@ -1608,8 +1608,11 @@ async function enterChatRoom(roomId, roomTitle) {
     startRoomLiveListener(roomId);
 
     const inputEl = document.getElementById('chat-input-text');
+    hideMentionSuggest();
     if (inputEl && !inputEl.dataset.typingBound) {
         inputEl.addEventListener('input', handleTyping);
+        inputEl.addEventListener('input', updateMentionSuggest);
+        inputEl.addEventListener('blur', () => setTimeout(hideMentionSuggest, 150));
         inputEl.dataset.typingBound = "true";
     }
 
@@ -1769,7 +1772,8 @@ function listenMessages(roomId, keepLimit) {
                 if (isCelebrationText(msg.text)) setTimeout(launchConfetti, 50);
             }
 
-            if (!isMe && !isSystem && msg.timestamp >= roomListenTime && !notifiedMsgIds.has(msgId) && isRoomMuted(currentRoomId)) {
+            const mentionsMe = mentionsUser(msg, currentUser && currentUser.id);
+            if (!isMe && !isSystem && msg.timestamp >= roomListenTime && !notifiedMsgIds.has(msgId) && isRoomMuted(currentRoomId) && !mentionsMe) {
                 notifiedMsgIds.add(msgId); // 알림 끈 방: 본 것으로만 기록(나중에 켜도 지난 메시지는 울리지 않음)
             }
             if (!isMe && !isSystem && msg.timestamp >= roomListenTime && !notifiedMsgIds.has(msgId)) {
@@ -1781,7 +1785,7 @@ function listenMessages(roomId, keepLimit) {
                 // 📱 2) 팝업 알림 (PC & 안드로이드 완벽 대응)
         if ('Notification' in window && Notification.permission === 'granted') {
             const notifyBody = msg.text || (msg.type === 'image' ? '📷 사진을 보냈습니다.' : (msg.type === 'file' ? '📂 파일을 보냈습니다.' : (msg.type === 'location' ? '📍 위치를 보냈습니다.' : (msg.type === 'sticker' ? '😊 스티커를 보냈습니다.' : (msg.type === 'poll' ? `📊 투표: ${pollQuestion(msg)}` : (msg.type === 'checklist' ? `📋 체크리스트: ${String(msg.title || '')}` : '새 메시지가 도착했습니다.'))))));
-            const title = `${msg.senderName || '새 메시지'}님의 메시지`;
+            const title = mentionsMe ? `${msg.senderName || '누군가'}님이 나를 불렀어요` : `${msg.senderName || '새 메시지'}님의 메시지`;
             const options = {
                 body: notifyBody,
                 icon: './icons/icon-192.png',
@@ -1939,7 +1943,7 @@ function listenMessages(roomId, keepLimit) {
                         ${ok ? `<button class="file-dl" onclick="downloadFileMessage(${jsArg(msgId)})" aria-label="파일 내려받기" title="내려받기"><i class="fa-solid fa-download"></i></button>` : '<span class="muted">열 수 없음</span>'}
                     </div>`;
             } else {
-                contentHtml = `<div class="bubble bubble-target tail">${replyQuoteHtml}<div class="bubble-text">${linkifyText(msg.text || msg.content || '')}</div></div>`;
+                contentHtml = `<div class="bubble bubble-target tail">${replyQuoteHtml}<div class="bubble-text">${renderMessageText(msg)}</div></div>`;
             }
 
             renderedMessages[msgId] = {
@@ -1964,7 +1968,7 @@ function listenMessages(roomId, keepLimit) {
             const showTime = !sameGroupAsNext;
             const userColor = getUserAvatarColor(msg.senderId || 'unknown');
 
-            msgDiv.className = `msg-row ${isMe ? 'me' : 'other'} ${sameGroupAsPrev ? 'cont' : ''}`;
+            msgDiv.className = `msg-row ${isMe ? 'me' : 'other'} ${sameGroupAsPrev ? 'cont' : ''}${(!isMe && !msg.isDeleted && mentionsUser(msg, currentUser && currentUser.id)) ? ' mention-me' : ''}`;
             msgDiv.dataset.msgId = msgId;
             msgDiv.dataset.ts = String(msg.timestamp || 0);
             msgDiv.dataset.senderId = String(msg.senderId || '');
@@ -2036,6 +2040,100 @@ function closeMessageSearch() {
     const input = document.getElementById('msg-search-input');
     if (input) input.value = '';
     applyMessageSearch();
+}
+
+// ==========================================
+// 📣 @이름 부르기(멘션). 메시지에 mentions/{아이디}=true, @모두는 mentionAll=true
+// ==========================================
+const MENTION_ALL = '모두';
+function roomMemberNames() {
+    const out = [];
+    Object.keys(currentRoomMembers || {}).forEach((uid) => {
+        if (currentUser && uid === currentUser.id) return;
+        const v = currentRoomMembers[uid];
+        const name = (usersCache[uid] && usersCache[uid].name) || (typeof v === 'string' ? v : '');
+        if (name) out.push({ uid, name: String(name) });
+    });
+    return out.sort((a, b) => b.name.length - a.name.length);
+}
+function collectMentions(text) {
+    const t = String(text || '');
+    const mentions = {};
+    roomMemberNames().forEach(({ uid, name }) => { if (t.includes('@' + name)) mentions[uid] = true; });
+    return { mentions: Object.keys(mentions).length ? mentions : null, all: t.includes('@' + MENTION_ALL) };
+}
+function mentionsUser(msg, uid) {
+    if (!msg || !uid || msg.senderId === uid) return false;
+    return msg.mentionAll === true || !!(msg.mentions && typeof msg.mentions === 'object' && msg.mentions[uid] === true);
+}
+// 글을 그릴 때: 부른 이름(@이름)은 강조, 나머지는 링크 처리. 원문을 먼저 나눠서 HTML이 섞이지 않게 합니다.
+function renderMessageText(msg) {
+    const raw = String(msg.text || msg.content || '');
+    const names = [];
+    if (msg.mentionAll === true) names.push(MENTION_ALL);
+    if (msg.mentions && typeof msg.mentions === 'object') {
+        Object.keys(msg.mentions).forEach((uid) => {
+            const v = currentRoomMembers && currentRoomMembers[uid];
+            const n = (usersCache[uid] && usersCache[uid].name) || (typeof v === 'string' ? v : '');
+            if (n) names.push(String(n));
+        });
+    }
+    if (!names.length) return linkifyText(raw);
+    names.sort((a, b) => b.length - a.length);
+    let out = '', i = 0, plainStart = 0;
+    while (i < raw.length) {
+        const hit = raw[i] === '@' ? names.find(n => raw.startsWith('@' + n, i)) : null;
+        if (hit) {
+            out += linkifyText(raw.slice(plainStart, i));
+            const me = currentUser && (hit === MENTION_ALL || (usersCache[currentUser.id] && usersCache[currentUser.id].name === hit) || currentUser.name === hit);
+            out += `<span class="mention${me ? ' me' : ''}">@${escapeHtml(hit)}</span>`;
+            i += hit.length + 1;
+            plainStart = i;
+        } else i++;
+    }
+    return out + linkifyText(raw.slice(plainStart));
+}
+
+// 입력칸에서 @ 를 치면 방 사람 목록을 보여 줌
+function updateMentionSuggest() {
+    const input = document.getElementById('chat-input-text');
+    const box = document.getElementById('mention-suggest');
+    if (!input || !box) return;
+    const before = input.value.slice(0, input.selectionStart == null ? input.value.length : input.selectionStart);
+    const m = before.match(/(^|\s)@([^\s@]{0,12})$/);
+    const isSelfRoomNow = isSelfRoom(currentRoomId);
+    if (!m || isSelfRoomNow) return hideMentionSuggest();
+    const q = m[2];
+    const people = roomMemberNames().filter(p => p.name.startsWith(q) || p.name.includes(q)).slice(0, 8);
+    const options = people.map(p => ({ label: p.name, uid: p.uid }));
+    if (roomMemberNames().length > 1 && MENTION_ALL.startsWith(q)) options.push({ label: MENTION_ALL, uid: '' });
+    if (!options.length) return hideMentionSuggest();
+    box.innerHTML = '';
+    options.forEach((o) => {
+        const b = document.createElement('button');
+        b.className = 'mention-option';
+        b.innerHTML = o.uid ? avatarHtml(o.uid, o.label, 'avatar-sm', false) : '<span class="avatar avatar-sm mention-all-ic">@</span>';
+        const span = document.createElement('span');
+        span.innerText = o.uid ? o.label : '모두에게 (방 사람 전체)';
+        b.appendChild(span);
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        b.addEventListener('click', () => insertMention(o.label));
+        box.appendChild(b);
+    });
+    box.classList.remove('hidden');
+}
+function hideMentionSuggest() {
+    document.getElementById('mention-suggest')?.classList.add('hidden');
+}
+function insertMention(name) {
+    const input = document.getElementById('chat-input-text');
+    if (!input) return;
+    const pos = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const before = input.value.slice(0, pos).replace(/@([^\s@]{0,12})$/, '@' + name + ' ');
+    input.value = before + input.value.slice(pos);
+    input.focus();
+    try { input.setSelectionRange(before.length, before.length); } catch (e) {}
+    hideMentionSuggest();
 }
 
 // 글 속 인터넷 주소(http/https)를 누르면 새 창으로 열리게
@@ -3148,7 +3246,8 @@ async function sendTextMessage() {
         const info = renderedMessages[id];
         if (!info || !info.editable) { cancelReply(); return alert('이 메시지는 더 이상 고칠 수 없어요. (보낸 지 24시간 안에만 고칠 수 있어요)'); }
         try {
-            await database.ref(`messages/${currentRoomId}/${id}`).update({ text, editedAt: Date.now() });
+            const m = collectMentions(text);
+            await database.ref(`messages/${currentRoomId}/${id}`).update({ text, editedAt: Date.now(), mentions: m.mentions, mentionAll: m.all || null });
             if (currentRoomData && currentRoomData.lastTimestamp === info.timestamp) {
                 await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: roomPreview(currentRoomId, text) });
             }
@@ -3177,11 +3276,15 @@ async function sendTextMessage() {
         if (replyingTo) {
             msgPayload.replyTo = { id: replyingTo.id, senderName: replyingTo.senderName, text: replyingTo.text };
         }
+        const mentionInfo = collectMentions(text);
+        if (mentionInfo.mentions) msgPayload.mentions = mentionInfo.mentions;
+        if (mentionInfo.all) msgPayload.mentionAll = true;
 
         await database.ref(`messages/${currentRoomId}`).push(msgPayload);
         await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: roomPreview(currentRoomId, text), lastTimestamp: now });
 
         input.value = '';
+        hideMentionSuggest();
         cancelReply();
     } catch (error) {
         console.error("메시지 전송 실패:", error);
@@ -3529,25 +3632,26 @@ async function getUnreadCount(roomId, room) {
     const joinedAt = (room.membersJoinedAt && room.membersJoinedAt[currentUser.id]) || 0;
     const since = Math.max(lastRead, joinedAt);
     const lastTs = room.lastTimestamp || 0;
-    if (lastTs <= since) return 0;
+    if (lastTs <= since) { if (unreadCache[roomId]) unreadCache[roomId].mention = false; return 0; }
 
     const key = `${lastTs}|${since}`;
     const cached = unreadCache[roomId];
     if (cached && cached.key === key) return cached.count;
 
-    let count = 0;
+    let count = 0, mention = false;
     try {
         const msgSnap = await database.ref(`messages/${roomId}`).limitToLast(100).once('value');
         msgSnap.forEach((msgChild) => {
             const msg = msgChild.val() || {};
             if (msg.senderId !== 'system' && msg.senderId !== currentUser?.id && msg.timestamp > since) {
                 count++;
+                if (!msg.isDeleted && mentionsUser(msg, currentUser?.id)) mention = true;
             }
         });
     } catch (e) {
         console.error("안 읽은 수 계산 실패:", e);
     }
-    unreadCache[roomId] = { key, count };
+    unreadCache[roomId] = { key, count, mention };
     return count;
 }
 
@@ -3686,6 +3790,7 @@ function renderRoomList() {
                     </div>
                     <div class="room-bottom">
                         <span class="room-preview">${(() => { const ev = upcomingEvents(room.schedules, 0); return ev.length ? `<span class="room-event">${eventIcon(ev[0].s.title)} 오늘 ${escapeHtml(String(ev[0].s.title || '').slice(0, 30))}</span> ` : ''; })()}${escapeHtml(room.lastMessage || '')}</span>
+                        ${(unreadCount > 0 && unreadCache[roomId] && unreadCache[roomId].mention) ? '<span class="mention-badge" title="나를 부른 메시지">@</span>' : ''}
                         ${unreadCount > 0 ? `<span class="badge${isMuted ? ' muted' : ''}">${unreadCount > 99 ? '99+' : unreadCount}</span>` : ''}
                     </div>
                 </div>

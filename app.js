@@ -805,6 +805,7 @@ function completeLogin(userData, askNotification) {
     currentUser = { ...userData, groupId: userData.groupId || 'etc' };
     usersCache[currentUser.id] = { ...userData };
     startUsersListener();
+    startScheduledListener();
 
     // 🧹 3단계: 서버에 남아 있던 예전 비밀번호 값(SHA-256)은 로그인할 때 지웁니다
     if (currentUser.password) {
@@ -1060,6 +1061,7 @@ function handleLogout() {
     stopUsersListener();
     stopRoomLiveListener();
     stopMemoListener();
+    stopScheduledListener();
     roomsListener = null;
     unreadCache = {};
     currentUser = null;
@@ -1607,6 +1609,7 @@ async function enterChatRoom(roomId, roomTitle) {
     closeStickerPanel();
     startRoomLiveListener(roomId);
     applyRoomBackground(roomId);
+    renderScheduledBar();
 
     const inputEl = document.getElementById('chat-input-text');
     hideMentionSuggest();
@@ -2618,6 +2621,116 @@ function onRoomDataChanged(room) {
     renderNotice();
     updateChecklistViews();
     if (typeof renderEventBanner === 'function') renderEventBanner(room.schedules);
+}
+
+// ==========================================
+// ⏰ 예약 메시지: scheduled/{내 아이디}/{id} = {roomId, text(1000자), sendAt, createdAt}
+// 서버 기능(sendScheduledMessages)이 1분마다 시각이 된 것을 대화방에 보냄. 나만 읽고 쓸 수 있음.
+// ==========================================
+const SCHEDULED_TEXT_MAX = 1000;
+let scheduledCache = {};
+let scheduledListener = null;
+function startScheduledListener() {
+    if (scheduledListener || !currentUser) return;
+    scheduledListener = database.ref(`scheduled/${currentUser.id}`).on('value', (snap) => {
+        scheduledCache = snap.val() || {};
+        renderScheduledBar();
+        const modal = document.getElementById('sched-msg-modal');
+        if (modal && modal.style.display === 'flex') renderScheduledList();
+    }, (err) => { console.warn('예약 메시지 불러오기 실패:', err && err.code); });
+}
+function stopScheduledListener() {
+    if (scheduledListener && currentUser) database.ref(`scheduled/${currentUser.id}`).off('value', scheduledListener);
+    scheduledListener = null;
+    scheduledCache = {};
+}
+function scheduledForRoom(roomId) {
+    return Object.keys(scheduledCache).map(id => ({ id, ...(scheduledCache[id] || {}) }))
+        .filter(x => x.roomId === roomId && typeof x.text === 'string' && typeof x.sendAt === 'number')
+        .sort((a, b) => a.sendAt - b.sendAt);
+}
+function formatSendAt(ts) {
+    const d = new Date(ts), now = new Date();
+    const tm = formatTime(ts);
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    if (d.toDateString() === now.toDateString()) return `오늘 ${tm}`;
+    if (d.toDateString() === tomorrow.toDateString()) return `내일 ${tm}`;
+    return `${d.getMonth() + 1}월 ${d.getDate()}일 ${tm}`;
+}
+function renderScheduledBar() {
+    const bar = document.getElementById('scheduled-bar');
+    if (!bar) return;
+    const n = currentRoomId ? scheduledForRoom(currentRoomId).length : 0;
+    bar.classList.toggle('hidden', !n);
+    if (n) bar.querySelector('span').innerText = `예약 메시지 ${n}개 · 다음 ${formatSendAt(scheduledForRoom(currentRoomId)[0].sendAt)}`;
+}
+function pad2(n) { return String(n).padStart(2, '0'); }
+function openScheduledComposer() {
+    if (!currentRoomId) return;
+    const modal = document.getElementById('sched-msg-modal');
+    if (!modal) return;
+    const t = new Date(Date.now() + 60 * 60 * 1000);
+    t.setMinutes(t.getMinutes() < 30 ? 30 : 60, 0, 0);
+    const input = document.getElementById('chat-input-text');
+    const textEl = document.getElementById('sched-msg-text');
+    textEl.value = (input && input.value.trim() && !editingMsgId) ? input.value.trim().slice(0, SCHEDULED_TEXT_MAX) : '';
+    document.getElementById('sched-msg-date').value = `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
+    document.getElementById('sched-msg-time').value = `${pad2(t.getHours())}:${pad2(t.getMinutes())}`;
+    renderScheduledList();
+    modal.style.display = 'flex';
+}
+function closeScheduledComposer() {
+    const modal = document.getElementById('sched-msg-modal');
+    if (modal) modal.style.display = 'none';
+}
+function renderScheduledList() {
+    const box = document.getElementById('sched-msg-list');
+    if (!box) return;
+    const items = currentRoomId ? scheduledForRoom(currentRoomId) : [];
+    if (!items.length) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="pick-label" style="text-align:left">이 방에 예약한 메시지</div>';
+    items.forEach((x) => {
+        const row = document.createElement('div');
+        row.className = 'sched-msg-row';
+        row.innerHTML = `<div class="sched-msg-body"><div class="sched-msg-when"><i class="fa-regular fa-clock"></i> </div><div class="sched-msg-preview"></div></div>
+            <button class="btn btn-secondary btn-sm">취소</button>`;
+        row.querySelector('.sched-msg-when').append(formatSendAt(x.sendAt));
+        row.querySelector('.sched-msg-preview').innerText = x.text.slice(0, 120);
+        row.querySelector('button').onclick = () => cancelScheduledMessage(x.id);
+        box.appendChild(row);
+    });
+}
+async function saveScheduledMessage() {
+    if (!currentRoomId || !currentUser) return;
+    const text = (document.getElementById('sched-msg-text')?.value || '').trim().slice(0, SCHEDULED_TEXT_MAX);
+    const date = document.getElementById('sched-msg-date')?.value || '';
+    const time = document.getElementById('sched-msg-time')?.value || '';
+    if (!text) return alert('보낼 내용을 적어 주세요.');
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date), tm = /^(\d{2}):(\d{2})$/.exec(time);
+    if (!m || !tm) return alert('보낼 날짜와 시각을 골라 주세요.');
+    const sendAt = new Date(+m[1], +m[2] - 1, +m[3], +tm[1], +tm[2], 0, 0).getTime();
+    if (!(sendAt > Date.now() + 60 * 1000)) return alert('지금부터 1분 뒤 이후로 골라 주세요.');
+    if (sendAt > Date.now() + 365 * 24 * 60 * 60 * 1000) return alert('1년 안으로 골라 주세요.');
+    if (Object.keys(scheduledCache).length >= 50) return alert('예약 메시지는 50개까지 둘 수 있어요.');
+    try {
+        await database.ref(`scheduled/${currentUser.id}`).push({ roomId: currentRoomId, text, sendAt, createdAt: Date.now() });
+        const input = document.getElementById('chat-input-text');
+        if (input && input.value.trim() === text) input.value = '';
+        document.getElementById('sched-msg-text').value = '';
+        showToast(`${formatSendAt(sendAt)}에 보낼게요.`);
+        closeScheduledComposer();
+    } catch (e) {
+        console.error('예약 실패:', e);
+        alert('예약하지 못했습니다. (관리자가 새 보안 규칙을 게시했는지 확인해 주세요)');
+    }
+}
+async function cancelScheduledMessage(id) {
+    if (!currentUser || !confirm('이 예약 메시지를 취소할까요?')) return;
+    try {
+        await database.ref(`scheduled/${currentUser.id}/${id}`).remove();
+    } catch (e) {
+        console.error('예약 취소 실패:', e);
+    }
 }
 
 // ==========================================
@@ -3835,6 +3948,35 @@ function loadChatRooms() {
 
         roomListCache = validRooms;
         renderRoomList();
+        openPendingRoomFromNotification();
+    });
+}
+
+// 🔔 알림을 눌러 앱이 열리면 그 대화방으로 바로 들어감
+let pendingOpenRoomId = (() => {
+    try { return new URLSearchParams(location.search).get('room') || null; } catch (e) { return null; }
+})();
+function openPendingRoomFromNotification() {
+    if (!pendingOpenRoomId || !currentUser) return;
+    const it = roomListCache.find(r => r.roomId === pendingOpenRoomId && r.isJoined);
+    const id = pendingOpenRoomId;
+    pendingOpenRoomId = null;
+    try {
+        const u = new URL(location.href);
+        u.searchParams.delete('room');
+        history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+    if (!it || id === currentRoomId) return;
+    const t = document.getElementById(`room-item-${id}`)?.getAttribute('data-title') || it.room.title || '대화방';
+    if (it.room.password) attemptEnterRoom(id, t, it.room.password); else enterChatRoom(id, t);
+}
+if ('serviceWorker' in navigator && navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === 'function') {
+    navigator.serviceWorker.addEventListener('message', (e) => {
+        const d = e.data || {};
+        if (d.type === 'open-room' && typeof d.roomId === 'string') {
+            pendingOpenRoomId = d.roomId;
+            if (roomListCache.length) openPendingRoomFromNotification();
+        }
     });
 }
 
@@ -3914,12 +4056,25 @@ let roomLongPressAt = 0;
 function mutedRooms() {
     try { const v = JSON.parse(localStorage.getItem('wm.muted') || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
 }
-function isRoomMuted(roomId) { return !!roomId && mutedRooms().includes(roomId); }
+function roomMutedOnServer(roomId) {
+    if (!roomId || !currentUser) return false;
+    const it = roomListCache.find(r => r.roomId === roomId);
+    const room = (it && it.room) || (roomId === currentRoomId ? currentRoomData : null);
+    return !!(room && room.mutedBy && room.mutedBy[currentUser.id] === true);
+}
+function isRoomMuted(roomId) { return !!roomId && (mutedRooms().includes(roomId) || roomMutedOnServer(roomId)); }
 function toggleRoomMute(roomId) {
-    const list = mutedRooms();
-    const i = list.indexOf(roomId);
-    if (i >= 0) list.splice(i, 1); else list.push(roomId);
+    const nowMuted = !isRoomMuted(roomId);
+    const list = mutedRooms().filter(id => id !== roomId);
+    if (nowMuted) list.push(roomId);
     try { localStorage.setItem('wm.muted', JSON.stringify(list)); } catch (e) {}
+    // 방 정보에도 기록: 다른 기기와 "앱이 닫혀 있을 때 알림"(서버 기능)도 따르게
+    if (currentUser) {
+        database.ref(`rooms/${roomId}/mutedBy/${currentUser.id}`).set(nowMuted ? true : null).catch((e) => console.warn('알림 끄기 저장 실패:', e));
+        const it = roomListCache.find(r => r.roomId === roomId);
+        if (it) { it.room.mutedBy = Object.assign({}, it.room.mutedBy || {}); if (nowMuted) it.room.mutedBy[currentUser.id] = true; else delete it.room.mutedBy[currentUser.id]; }
+        if (roomId === currentRoomId && currentRoomData) { currentRoomData.mutedBy = Object.assign({}, currentRoomData.mutedBy || {}); if (nowMuted) currentRoomData.mutedBy[currentUser.id] = true; else delete currentRoomData.mutedBy[currentUser.id]; }
+    }
     renderRoomList();
 }
 
@@ -4822,6 +4977,10 @@ async function requestNotificationPermission(userId) {
       if (token) {
         console.log('FCM 토큰 발급 성공:', token);
         await firebase.database().ref(`users/${userId}/fcmToken`).set(token);
+        // 휴대폰·컴퓨터 등 여러 기기에서 모두 알림을 받도록 기기별 토큰도 저장(서버 기능이 둘 다 씀)
+        if (!/[.#$\[\]\/]/.test(token)) {
+            firebase.database().ref(`users/${userId}/fcmTokens/${token}`).set(true).catch(() => {});
+        }
 
         // 📌 앱을 열어두었을 때 새 메시지가 오면 윈도우/모바일 팝업 알림 생성
         // (다시 로그인해도 같은 알림이 두 번 뜨지 않도록 한 번만 등록)
@@ -4830,6 +4989,8 @@ async function requestNotificationPermission(userId) {
         messaging.onMessage((payload) => {
           console.log('포그라운드 메시지 수신:', payload);
           if (payload && payload.data && isRoomMuted(payload.data.roomId)) return;
+          // 지금 보고 있는 방의 새 메시지는 대화 화면이 직접 알려 주므로 겹치지 않게 건너뜀
+          if (payload && payload.data && payload.data.roomId && payload.data.roomId === currentRoomId) return;
           const title = payload.notification?.title || payload.data?.title || 'Web Messenger 알림';
           const options = {
             body: payload.notification?.body || payload.data?.body || '새 메시지가 도착했습니다.',

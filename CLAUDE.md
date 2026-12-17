@@ -92,6 +92,9 @@
   처음 100개, 맨 위 "이전 대화 더 보기"(#load-older-btn)나 맨 위까지 올리면 100개씩 더(loadOlderMessages, 최대 1000개 MESSAGE_MAX), 보던 자리 유지.
   들어오기 전(myJoinedAt) 메시지만 남았으면 "더 있음"으로 안 침. 아래를 보던 중이면 새 글에 맨 아래로, 예전 글을 보던 중이면 자리 유지.
   방에 다시 들어오면 100개부터. 검색·사진 모아보기는 "불러온 메시지" 안에서.
+- 예약 메시지(2026-12-18): ＋ "예약 메시지" → #sched-msg-modal(글 1000자, 날짜·시각, 1분 뒤~1년 안, 50개까지). scheduled/{내 아이디}/{id}
+  = {roomId, text, sendAt, createdAt}. 로그인하면 듣기(startScheduledListener), 이 방 예약이 있으면 입력칸 위 #scheduled-bar("예약 메시지 n개"),
+  눌러서 목록·취소. 실제 전송은 서버 기능이 함(올리기 전에는 예약만 쌓이고 보내지지 않음).
 - 위치 보내기(2026-12-02): 입력칸 옆 📍(#send-location-btn) → 확인 → navigator.geolocation 한 번 → 메시지 저장(sendLocationMessage).
   표시는 renderLocationBubble: 작은 지도(OpenStreetMap 지도 조각 tile.openstreetmap.org, 확대 16, 2x2 이내, 출처 표시) + 카카오맵·구글 지도 링크.
   위도·경도는 validLatLng로 숫자·범위를 확인하고 아니면 "위치를 표시할 수 없습니다". 실시간 위치 공유는 없음(웹 앱은 화면이 꺼지면 위치 갱신 불가).
@@ -163,6 +166,8 @@
   invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
   관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
   프로필(2026-12-05 추가): users/{아이디}/photo·status는 본인만, photo는 data:image/jpeg;base64,로 시작·15만 글자 미만, status는 60자 이하.
+  예약·기기 토큰(2026-12-18 추가, 사용자 재게시 필요): scheduled/{아이디}는 본인만 읽기·쓰기(그 방 사람일 때만, 글 1~1000자,
+  sendAt은 지금~1년 안, createdAt 숫자). users/{아이디}/fcmTokens/{토큰}은 본인만, true 또는 지우기. rooms/{방}/mutedBy는 기존 방 사람 쓰기 규칙 안.
   메모·나와의 채팅(2026-12-15 추가, 사용자 재게시 필요): memos/{아이디}는 본인만 읽기, memos/{아이디}/{id}는 본인만 쓰기(text 5000자 이하,
   createdAt·updatedAt 숫자). messages/{방} 읽기의 관리자 예외에서 isSelf 방은 뺌(관리자도 남의 나와의 채팅 글은 못 읽음 — 다만 관리자는 방 정보를
   고칠 수 있으므로 완전한 차단은 아님).
@@ -195,6 +200,8 @@
   체크리스트 카드는 type:'checklist' + listId·title.
   스티커는 type:'sticker' + sticker(코드). 공감은 메시지 아래 reactions/{아이디}. 투표는 type:'poll' + question·options·closed·votes/{아이디}.
 - memos/{아이디}/{메모ID}: text, createdAt, updatedAt, pinned (나만 보는 메모).
+- scheduled/{아이디}/{id}: roomId, text, sendAt, createdAt (예약 메시지, 보내면 서버 기능이 지움).
+- users/{아이디}/fcmTokens/{토큰}: true (기기별 푸시 토큰), rooms/{방}/mutedBy/{아이디}: true (알림 끔).
 - invites/{코드}: code, groupId, createdBy, createdAt, isUsed, usedBy.
 - 사진과 파일(5MB 이하)은 별도 저장소(Storage) 없이 base64 글자로 메시지 안에 그대로 들어갑니다(sendImageMessage, sendFileMessage).
   사진(2026-12-04~): 한 번에 10장까지, 긴 변 1600px JPEG(0.82)로 자동 축소(shrinkImage, GIF·500KB 이하 작은 사진은 그대로), imageUrl에만 저장
@@ -210,7 +217,18 @@
 - 로그인할 때 requestNotificationPermission이 알림 권한을 묻고 푸시 토큰을 users/{아이디}/fcmToken에 저장합니다.
   앱이 열려 있을 때는 messaging.onMessage로 알림을 띄웁니다(한 번만 등록). 지금 열어 둔 방에 새 메시지가 오면 listenMessages 안에서
   소리(playNotificationSound)와 서비스 워커 알림을 냅니다.
-- 푸시를 실제로 "보내는" 서버 코드(Cloud Functions 등)는 이 저장소에 없습니다. 앱이 닫혀 있을 때 알림이 오는지는 확인하지 못했습니다.
+- 서버 기능(2026-12-18, functions/ — Cloud Functions 2세대, Node 22, us-central1(데이터베이스와 같은 곳), 사용자는 이미 Blaze 요금제):
+  - pushOnNewMessage: messages/{방}/{메시지} 새로 생기면 방 사람(보낸 사람·알림 끈 사람(rooms/{방}/mutedBy, 부르면 예외) 빼고,
+    나와의 채팅·system·지운 글 제외)의 users/{아이디}/fcmToken + fcmTokens/{토큰}으로 data만 보냄(title·body·roomId·msgId).
+    없어진 토큰은 지움. 계산은 functions/lib.js(시험: tests/functions_test.js, run_tests [31]).
+  - sendScheduledMessages: 1분마다 scheduled/{아이디}/{id} 중 시각이 된 것을 transaction으로 "가져간(지운)" 뒤 내 이름으로 메시지 보냄
+    (방에서 나갔으면 안 보냄, 나와의 채팅은 미리보기 숨김, scheduled:true).
+  - 올리기: 저장소 루트 firebase.json·.firebaserc·deploy-functions.sh. 사용자가 Firebase 콘솔의 Cloud Shell(이미 로그인됨)에서
+    git clone/pull 후 bash deploy-functions.sh. Claude는 직접 올릴 수 없음(구글 계정 권한 없음). 실제 배포·동작은 확인하지 못함.
+  - 서비스 워커: data.roomId가 있으면 tag 'room-{방}'(방별로 묶음), 누르면 ?room={방} 주소(열린 창이면 postMessage {type:'open-room'}).
+    앱은 ?room= 또는 그 메시지로 방 목록을 받은 뒤 그 방에 들어감(openPendingRoomFromNotification). 앱이 켜져 있을 때 onMessage는
+    지금 보고 있는 방 알림은 건너뜀(대화 화면이 직접 알림).
+  - 알림 끄기는 이제 기기(localStorage 'wm.muted')와 방 정보(rooms/{방}/mutedBy/{아이디}) 둘 다에 기록, 어느 쪽이든 켜져 있으면 끈 것으로 봄.
 - firebase-messaging-sw.js는 푸시 수신 전용이며 파일을 저장(캐시)해 두지 않습니다. 그래서 박동일지·악필교정과 달리
   "수정이 폰에 안 보이는" 서비스 워커 문제는 없습니다(브라우저 기본 캐시만 따릅니다). 이 파일은 index.html(페이지 로드 때)과
   requestNotificationPermission(로그인 때) 두 곳에서 등록합니다.
@@ -278,3 +296,4 @@
 - 2026-12-18 가족 공용 체크리스트(＋·⋯ 메뉴, 대화 속 카드 실시간, 누가 체크했는지 표시). 시험 457개.
 - 2026-12-18 @이름 부르기(입력 도우미·강조·알림 끈 방에서도 알림·목록 @ 표시). 시험 466개.
 - 2026-12-18 대화방 배경 바꾸기(색 8가지·사진, 이 방만/모든 방, 이 기기에만 저장). 시험 474개.
+- 2026-12-18 서버 기능(앱이 닫혀 있을 때 알림·예약 메시지 전송, functions/, Cloud Shell로 올리기), 예약 메시지 화면, 알림 누르면 그 방으로, 알림 끄기 기기 간 공유, 규칙 추가(사용자 재게시 필요). 시험 505개.

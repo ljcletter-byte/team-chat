@@ -1057,3 +1057,12 @@ button.msg-unread:hover { text-decoration: underline; }
 .bg-swatch.active .bg-swatch-color { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .bg-swatch.active .bg-swatch-label { color: var(--accent-text); font-weight: 700; }
 .bg-swatch-photo { background: var(--fill); color: var(--text-muted); font-size: 1.5rem; }
+
+/* 예약 메시지 */
+.scheduled-bar { display: flex; align-items: center; gap: .5rem; width: 100%; padding: .5rem 1rem; background: var(--accent-soft); color: var(--accent-text); font-size: .8125rem; font-weight: 600; text-align: left; flex-shrink: 0; }
+.scheduled-bar.hidden { display: none; }
+.sched-msg-list { margin-top: .75rem; }
+.sched-msg-row { display: flex; align-items: center; gap: .5rem; padding: .625rem 0; border-top: 1px solid var(--border); }
+.sched-msg-body { flex: 1; min-width: 0; }
+.sched-msg-when { font-size: .8125rem; font-weight: 700; color: var(--accent-text); }
+.sched-msg-preview { font-size: .875rem; color: var(--text-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

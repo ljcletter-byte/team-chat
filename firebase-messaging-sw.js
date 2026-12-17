@@ -25,11 +25,15 @@ messaging.onBackgroundMessage(function(payload) {
   console.log('[Service Worker] 백그라운드 메시지 수신:', payload);
 
   const title = payload.notification?.title || payload.data?.title || 'Web Messenger 알림';
+  const roomId = (payload.data && typeof payload.data.roomId === 'string') ? payload.data.roomId : '';
   const options = {
     body: payload.notification?.body || payload.data?.body || '새로운 메시지가 도착했습니다.',
     icon: './icons/icon-192.png',
     badge: './icons/icon-192.png',
-    data: { url: payload.data?.url || APP_URL }
+    // 같은 방 알림은 하나로 묶어서 갱신(여러 개가 쌓이지 않게)
+    tag: roomId ? 'room-' + roomId : undefined,
+    renotify: !!roomId,
+    data: { url: roomId ? APP_URL + '?room=' + encodeURIComponent(roomId) : (payload.data?.url || APP_URL), roomId: roomId }
   };
 
   return self.registration.showNotification(title, options);
@@ -45,6 +49,7 @@ self.addEventListener('notificationclick', function(event) {
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(windows) {
       for (const win of windows) {
         if (win.url && win.url.indexOf(APP_URL) === 0 && 'focus' in win) {
+          if (data.roomId && typeof win.postMessage === 'function') win.postMessage({ type: 'open-room', roomId: data.roomId });
           return win.focus();
         }
       }

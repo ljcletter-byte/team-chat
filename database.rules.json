@@ -27,6 +27,11 @@
         },
         "birthday": {
           ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.isString() && newData.val().matches(/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/)))"
+        },
+        "fcmTokens": {
+          "$token": {
+            ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || newData.val() === true)"
+          }
         }
       }
     },
@@ -105,6 +110,14 @@
         ".read": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid",
         "$memoId": {
           ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.child('text').isString() && newData.child('text').val().length <= 5000 && newData.child('updatedAt').isNumber() && newData.child('createdAt').isNumber()))"
+        }
+      }
+    },
+    "scheduled": {
+      "$userId": {
+        ".read": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid",
+        "$sid": {
+          ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.child('roomId').isString() && (root.child('rooms').child(newData.child('roomId').val()).child('members').child($userId).exists() || root.child('rooms').child(newData.child('roomId').val()).child('membersInfo').child($userId).exists()) && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 1000 && newData.child('sendAt').isNumber() && newData.child('sendAt').val() > now && newData.child('sendAt').val() < now + 31622400000 && newData.child('createdAt').isNumber()))"
         }
       }
     }

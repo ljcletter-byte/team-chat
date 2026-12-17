@@ -299,7 +299,7 @@ def main():
         after = page.evaluate("window.__fakeStats.reads['once:messages/*'] || 0")
         check("입력 중 표시만 바뀔 때 메시지 전체를 다시 읽지 않음", after - before == 0, f"{after - before}번 더 읽음")
         listeners = page.evaluate("window.__fakeStats.listeners")
-        check("탭을 여러 번 바꿔도 듣기가 쌓이지 않음 (방 목록·회원·메시지·입력 중·방 정보 = 5개 이하)", listeners <= 5, f"듣기 {listeners}개")
+        check("탭을 여러 번 바꿔도 듣기가 쌓이지 않음 (방 목록·회원·메시지·입력 중·방 정보·예약 메시지 = 6개 이하)", listeners <= 6, f"듣기 {listeners}개")
         before = page.evaluate("window.__fakeStats.reads['once:messages/*'] || 0")
         page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'새 글', timestamp: Date.now()}).then(()=>database.ref('rooms/-Room0001').update({lastMessage:'새 글', lastTimestamp: Date.now()}))")
         page.wait_for_timeout(500)
@@ -1393,7 +1393,7 @@ def main():
         check("입력칸: ＋ 버튼, 스티커 버튼은 입력칸 안", page.is_visible("#plus-btn") and page.locator(".input-wrap #sticker-btn").count() == 1 and not page.is_visible("#plus-panel"))
         page.click("#plus-btn")
         items = [x.strip() for x in page.locator("#plus-panel .plus-item").all_inner_texts()]
-        check("＋ 메뉴: 앨범·카메라·파일·위치·체크리스트·투표·일정·공지·사진 모음", items == ["앨범", "카메라", "파일", "위치", "체크리스트", "투표", "일정", "공지", "사진 모음"], str(items))
+        check("＋ 메뉴: 앨범·카메라·파일·위치·체크리스트·예약 메시지·투표·일정·공지·사진 모음", items == ["앨범", "카메라", "파일", "위치", "체크리스트", "예약 메시지", "투표", "일정", "공지", "사진 모음"], str(items))
         page.click("#sticker-btn")
         check("스티커를 열면 ＋ 메뉴는 닫힘", page.is_visible("#sticker-panel") and not page.is_visible("#plus-panel"))
         page.click("#plus-btn")
@@ -1852,6 +1852,65 @@ def main():
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
+        print("[30] 예약 메시지·알림 연결")
+        db = seed()
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        page.fill("#chat-input-text", "할머니 생신 축하드려요")
+        page.click("#plus-btn"); page.click("#plus-panel .plus-item:has-text('예약 메시지')")
+        check("＋ → 예약 메시지 창(입력하던 글이 들어감, 날짜·시각 미리 채움)", page.is_visible("#sched-msg-modal")
+              and page.input_value("#sched-msg-text") == "할머니 생신 축하드려요" and page.input_value("#sched-msg-date") != "" and page.input_value("#sched-msg-time") != "")
+        page.evaluate("""() => { const t = new Date(Date.now() - 3600e3); const p = n => String(n).padStart(2, '0');
+            document.getElementById('sched-msg-date').value = `${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())}`;
+            document.getElementById('sched-msg-time').value = `${p(t.getHours())}:${p(t.getMinutes())}`; }""")
+        page.click("#sched-msg-modal .btn-primary"); page.wait_for_timeout(200)
+        check("지난 시각은 안 됨", "1분 뒤 이후" in page.evaluate("window.__alerts")[-1] and not page.evaluate("__fakeDump()").get("scheduled"))
+        page.evaluate("""() => { const t = new Date(Date.now() + 2 * 86400e3); const p = n => String(n).padStart(2, '0');
+            document.getElementById('sched-msg-date').value = `${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())}`;
+            document.getElementById('sched-msg-time').value = '09:00'; }""")
+        page.click("#sched-msg-modal .btn-primary"); page.wait_for_timeout(400)
+        sc = list(((page.evaluate("__fakeDump()").get("scheduled") or {}).get("tester1") or {}).values())
+        check("예약 저장(방·글·보낼 시각), 입력칸 비움, 안내", len(sc) == 1 and sc[0]["roomId"] == "-Room0001" and sc[0]["text"] == "할머니 생신 축하드려요"
+              and sc[0]["sendAt"] > page.evaluate("Date.now()") and page.input_value("#chat-input-text") == "" and "보낼게요" in page.inner_text("#wm-toast"))
+        check("대화방 아래에 '예약 메시지 1개' 표시", page.is_visible("#scheduled-bar") and "예약 메시지 1개" in page.inner_text("#scheduled-bar"))
+        page.click("#scheduled-bar")
+        check("눌러서 예약 목록 보기", page.locator("#sched-msg-list .sched-msg-row").count() == 1 and "할머니 생신" in page.inner_text("#sched-msg-list"))
+        page.evaluate("window.confirm = () => true"); page.click("#sched-msg-list .sched-msg-row button"); page.wait_for_timeout(300)
+        check("예약 취소", not ((page.evaluate("__fakeDump()").get("scheduled") or {}).get("tester1")) and not page.is_visible("#scheduled-bar"))
+        page.evaluate("closeScheduledComposer(); backToRoomList()")
+        page.dispatch_event("#room-item--Room0001", "contextmenu"); page.click("#room-action-sheet .sheet-btn[data-act=mute]"); page.wait_for_timeout(300)
+        check("알림 끄기가 방 정보에도 기록(다른 기기·서버 알림용)", page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("mutedBy") == {"tester1": True})
+        page.evaluate("localStorage.removeItem('wm.muted')"); page.wait_for_timeout(100)
+        check("다른 기기처럼 기기 기록이 없어도 '알림 끔'으로 보임", page.evaluate("isRoomMuted('-Room0001')"))
+        page.dispatch_event("#room-item--Room0001", "contextmenu"); page.click("#room-action-sheet .sheet-btn[data-act=mute]"); page.wait_for_timeout(300)
+        check("다시 켜면 방 정보에서도 지움", not page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("mutedBy") and not page.evaluate("isRoomMuted('-Room0001')"))
+        check("푸시 토큰을 기기별로도 저장", "fake-token-for-test" in (page.evaluate("__fakeDump()")["users"]["tester1"].get("fcmTokens") or {}))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        ctx, page = new_page(browser, seed())
+        login(page, "tester1", url=BASE + "?room=-Room0001"); page.wait_for_timeout(800)
+        check("알림을 눌러 ?room= 으로 열면 그 방으로 바로", page.evaluate("currentRoomId") == "-Room0001" and "room=" not in page.url)
+        ctx.close()
+
+        db, acc = linked_seed()
+        db["rooms"]["-Room0002"] = {"title": "남의 방", "createdBy": "tester2", "createdAt": NOW, "lastMessage": "", "lastTimestamp": NOW,
+                                    "members": {"tester2": True, "tester3": True}, "membersInfo": {"tester2": "가짜아빠", "tester3": "가짜동생"}}
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester1"); enter_room(page)
+        page.evaluate("openScheduledComposer()"); page.fill("#sched-msg-text", "잠근 뒤 예약")
+        page.click("#sched-msg-modal .btn-primary"); page.wait_for_timeout(400)
+        check("잠근 뒤: 내 예약 메시지 저장 됨", len((page.evaluate("__fakeDump()").get("scheduled") or {}).get("tester1") or {}) == 1)
+        check("잠근 뒤: 남의 예약함은 못 읽음", attempt(page, "await database.ref('scheduled/tester2').once('value')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 남 이름으로 예약 못 함", attempt(page, "await database.ref('scheduled/tester2/-X').set({roomId:'-Room0001', text:'x', sendAt: Date.now() + 99999, createdAt: Date.now()})") == "PERMISSION_DENIED")
+        check("잠근 뒤: 내가 없는 방엔 예약 못 함", attempt(page, "await database.ref('scheduled/tester1/-X').set({roomId:'-Room0002', text:'x', sendAt: Date.now() + 99999, createdAt: Date.now()})") == "PERMISSION_DENIED")
+        check("잠근 뒤: 지난 시각·빈 글은 거절", attempt(page, "await database.ref('scheduled/tester1/-X').set({roomId:'-Room0001', text:'x', sendAt: Date.now() - 1000, createdAt: Date.now()})") == "PERMISSION_DENIED"
+              and attempt(page, "await database.ref('scheduled/tester1/-Y').set({roomId:'-Room0001', text:'', sendAt: Date.now() + 99999, createdAt: Date.now()})") == "PERMISSION_DENIED")
+        check("잠근 뒤: 내 기기 토큰 저장 됨, 남의 것은 못 씀", "fake-token-for-test" in (page.evaluate("__fakeDump()")["users"]["tester1"].get("fcmTokens") or {})
+              and attempt(page, "await database.ref('users/tester2/fcmTokens/abc').set(true)") == "PERMISSION_DENIED")
+        check("잠근 뒤: 방 알림 끄기 기록 됨", attempt(page, "await database.ref('rooms/-Room0001/mutedBy/tester1').set(true)") == "ok")
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")
@@ -1860,6 +1919,14 @@ def main():
         ctx.close()
 
         browser.close()
+
+    print("[31] 서버 기능 계산 (알림·예약 메시지)")
+    out = subprocess.run(["node", str(TESTS / "functions_test.js"), str(ROOT / "functions" / "lib.js")], capture_output=True, text=True)
+    for line in out.stdout.strip().splitlines():
+        name, _, status = line.rpartition(" ")
+        check(name, status == "OK", out.stderr.strip()[:300])
+    if out.returncode != 0 or not out.stdout.strip():
+        check("서버 기능 시험 실행", out.returncode == 0 and bool(out.stdout.strip()), out.stderr.strip()[:300])
 
     print("[7] 알림을 눌렀을 때 (서비스 워커)")
     out = subprocess.run(["node", str(TESTS / "sw_test.js"), str(ROOT / "firebase-messaging-sw.js")], capture_output=True, text=True)

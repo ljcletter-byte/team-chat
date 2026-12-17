@@ -68,4 +68,21 @@ function makeEnv() {
     const shown = env.shown[0];
     report('백그라운드 알림에 앱 주소가 담김', !!(shown && shown.opts && shown.opts.data && shown.opts.data.url));
   }
+  // 4) 서버 기능이 보낸 알림(data만): 방별로 묶이고, 누르면 그 방 주소
+  {
+    const env = makeEnv();
+    if (env.bgHandler) env.bgHandler({ data: { title: '가짜아빠', body: '안녕', roomId: '-Room0001' } });
+    const shown = env.shown[0];
+    report('서버 알림: 제목·내용·방별 묶음·방 주소', !!shown && shown.title === '가짜아빠' && shown.opts.body === '안녕'
+      && shown.opts.tag === 'room--Room0001' && shown.opts.data.url === 'https://app.test/team-chat/?room=-Room0001');
+  }
+
+  // 5) 앱이 열려 있을 때 방 알림을 누르면 그 창에 "이 방 열기"를 알려 줌
+  {
+    const env = makeEnv();
+    const posted = [];
+    env.windows.push({ url: 'https://app.test/team-chat/', focus() { env.focused.push(1); return Promise.resolve(this); }, postMessage(m) { posted.push(m); } });
+    await env.fire('notificationclick', { notification: { data: { url: 'https://app.test/team-chat/?room=-R1', roomId: '-R1' }, close() {} } });
+    report('열린 앱 창에 그 방을 열라고 알림', env.focused.length === 1 && posted.length === 1 && posted[0].roomId === '-R1');
+  }
 })().catch((e) => { console.error(e); process.exit(1); });

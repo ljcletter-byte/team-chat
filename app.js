@@ -170,6 +170,25 @@ function initReplyPreviewBar() {
     container.insertBefore(bar, container.firstChild);
 }
 
+// ✍️ 여러 줄 입력: 컴퓨터는 Enter=보내기·Shift+Enter=줄바꿈, 휴대폰(터치)은 Enter=줄바꿈(보내기 단추로 보냄). 최대 5줄까지 늘어남
+function isTouchDevice() {
+    try { return window.matchMedia('(hover: none) and (pointer: coarse)').matches; } catch (e) { return false; }
+}
+function handleChatInputKey(e) {
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+    if (e.shiftKey || e.altKey || isTouchDevice()) return; // 줄바꿈
+    e.preventDefault();
+    sendTextMessage();
+}
+function autoGrowInput() {
+    const el = document.getElementById('chat-input-text');
+    if (!el || el.tagName !== 'TEXTAREA') return;
+    el.style.height = 'auto';
+    const max = parseFloat(getComputedStyle(el).lineHeight || '24') * 5 + 20;
+    el.style.height = Math.min(el.scrollHeight + 2, max) + 'px';
+    el.style.overflowY = el.scrollHeight + 2 > max ? 'auto' : 'hidden';
+}
+
 function showInputBar(icon, label, text) {
     initReplyPreviewBar();
     const previewBar = document.getElementById('reply-preview-bar');
@@ -195,7 +214,7 @@ function setEditTarget(msgId, text) {
     editingMsgId = msgId;
     showInputBar('fa-solid fa-pen', '메시지 수정', text);
     const input = document.getElementById('chat-input-text');
-    if (input) { input.value = text; input.focus(); }
+    if (input) { input.value = text; input.focus(); autoGrowInput(); }
 }
 
 function cancelReply() {
@@ -2303,6 +2322,7 @@ function insertMention(name) {
     const before = input.value.slice(0, pos).replace(/@([^\s@]{0,12})$/, '@' + name + ' ');
     input.value = before + input.value.slice(pos);
     input.focus();
+    autoGrowInput();
     try { input.setSelectionRange(before.length, before.length); } catch (e) {}
     hideMentionSuggest();
 }
@@ -3645,6 +3665,7 @@ async function sendTextMessage() {
             editingMsgId = null;
             input.value = '';
             cancelReply();
+            autoGrowInput();
         } catch (e) {
             console.error('메시지 수정 실패:', e);
             alert('메시지를 고치지 못했습니다.');
@@ -3677,6 +3698,7 @@ async function sendTextMessage() {
         input.value = '';
         hideMentionSuggest();
         cancelReply();
+        autoGrowInput();
     } catch (error) {
         console.error("메시지 전송 실패:", error);
     }

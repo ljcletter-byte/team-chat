@@ -263,7 +263,7 @@
                         <input type="file" id="chat-file-input" multiple style="display:none;" onchange="sendFileMessage(this)">
                         <input type="file" id="chat-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="sendImageMessage(this)">
                         <div class="input-wrap">
-                            <input type="text" id="chat-input-text" placeholder="메시지 입력" enterkeyhint="send" autocomplete="off" onkeypress="if(event.key === 'Enter') sendTextMessage()" onfocus="closeStickerPanel()">
+                            <textarea id="chat-input-text" rows="1" placeholder="메시지 입력" autocomplete="off" onkeydown="handleChatInputKey(event)" oninput="autoGrowInput()" onfocus="closeStickerPanel()"></textarea>
                             <button class="icon-btn" id="sticker-btn" onclick="toggleStickerPanel()" aria-label="스티커" title="스티커"><i class="fa-regular fa-face-smile"></i></button>
                         </div>
                         <button class="chat-input-btn" onclick="sendTextMessage()" aria-label="보내기" title="보내기"><i class="fa-solid fa-arrow-up"></i></button>

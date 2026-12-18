@@ -497,7 +497,14 @@ button.settings-row:hover { background: var(--fill); }
     flex: 1;
     min-width: 0;
     height: 2.75rem;
-    padding: 0 1rem;
+    min-height: 2.75rem;
+    padding: .625rem 1rem;
+    line-height: 1.4;
+    resize: none;
+    overflow-y: hidden;
+    font-family: inherit;
+    color: var(--text);
+    display: block;
     border-radius: 1.375rem;
     border: 1px solid transparent;
     background: var(--fill);
@@ -1068,3 +1075,5 @@ button.msg-unread:hover { text-decoration: underline; }
 .sched-msg-preview { font-size: .875rem; color: var(--text-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rename-actions { display: flex; flex-direction: column; gap: .5rem; }
 .rename-actions .btn { width: 100%; justify-content: center; }
+.chat-input-area { align-items: flex-end; }
+.input-wrap #sticker-btn { top: auto; bottom: 0; }

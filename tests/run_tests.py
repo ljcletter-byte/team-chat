@@ -2097,6 +2097,27 @@ def main():
             check(f"[{label}] 화면 오류 없음", not page.__errors, "; ".join(page.__errors))
             ctx.close()
 
+        print("[36] 여러 줄 입력")
+        db = seed()
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        check("입력칸이 여러 줄 칸(textarea)", page.evaluate("document.getElementById('chat-input-text').tagName") == "TEXTAREA")
+        h1 = page.evaluate("document.getElementById('chat-input-text').offsetHeight")
+        page.click("#chat-input-text"); page.keyboard.type("첫째 줄"); page.keyboard.press("Shift+Enter"); page.keyboard.type("둘째 줄"); page.keyboard.press("Shift+Enter"); page.keyboard.type("셋째 줄")
+        h3 = page.evaluate("document.getElementById('chat-input-text').offsetHeight")
+        check("컴퓨터: Shift+Enter는 줄바꿈, 칸이 늘어남", page.input_value("#chat-input-text") == "첫째 줄\n둘째 줄\n셋째 줄" and h3 > h1, f"{h1}->{h3}")
+        page.keyboard.press("Enter"); page.wait_for_timeout(400)
+        msgs = [m.get("text") for m in page.evaluate("__fakeDump()")["messages"]["-Room0001"].values()]
+        check("Enter로 보내면 줄바꿈 그대로 저장·표시, 칸은 다시 한 줄", "첫째 줄\n둘째 줄\n셋째 줄" in msgs
+              and page.locator("#msg-box .bubble-text").last.inner_text() == "첫째 줄\n둘째 줄\n셋째 줄"
+              and page.evaluate("document.getElementById('chat-input-text').offsetHeight") <= h1 + 2 and page.input_value("#chat-input-text") == "")
+        page.evaluate("document.getElementById('chat-input-text').value = Array.from({length: 12}, (_, i) => '줄 ' + i).join('\\n'); autoGrowInput()")
+        hmax = page.evaluate("document.getElementById('chat-input-text').offsetHeight")
+        check("아주 긴 글은 5줄 높이까지만 늘고 스크롤", hmax < h1 * 4.5 and page.evaluate("getComputedStyle(document.getElementById('chat-input-text')).overflowY") == "auto", str(hmax))
+        page.evaluate("document.getElementById('chat-input-text').value = ''; autoGrowInput()")
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

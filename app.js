@@ -2093,7 +2093,7 @@ function listenMessages(roomId, keepLimit) {
 
             let replyQuoteHtml = '';
             if (msg.replyTo && !msg.isDeleted) {
-                replyQuoteHtml = `<div class="reply-quote"><b>${escapeHtml(msg.replyTo.senderName || '')}</b><span>${escapeHtml(msg.replyTo.text || '')}</span></div>`;
+                replyQuoteHtml = `<div class="reply-quote"${msg.replyTo.id ? ` role="button" tabindex="0" title="원래 메시지로 가기" onclick="event.stopPropagation(); jumpToMessage(${jsArg(msg.replyTo.id)})"` : ''}><b>${escapeHtml(msg.replyTo.senderName || '')}</b><span>${escapeHtml(msg.replyTo.text || '')}</span></div>`;
             }
 
             let contentHtml = '';
@@ -2204,7 +2204,46 @@ function listenMessages(roomId, keepLimit) {
         }
         firstRender = false;
         if (isMessageSearchOpen()) applyMessageSearch();
+        if (pendingJumpId) continueJump();
     });
+}
+
+// ↩️ 답장 인용을 누르면 원래 메시지로 이동(안 불러온 예전 메시지면 이전 대화를 더 불러오며 찾음)
+let pendingJumpId = null;
+function findMessageRow(id) {
+    const box = document.getElementById('msg-box');
+    if (!box || !id) return null;
+    const hit = Array.from(box.querySelectorAll('[data-msg-id]')).find((el) => el.dataset.msgId === id);
+    return hit ? (hit.closest('.msg-row') || hit) : null;
+}
+function flashMessageRow(row) {
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    row.classList.remove('msg-flash');
+    void row.offsetWidth;
+    row.classList.add('msg-flash');
+    setTimeout(() => row.classList.remove('msg-flash'), 1800);
+}
+function jumpToMessage(id) {
+    if (!id) return;
+    if (isMessageSearchOpen() && typeof closeMessageSearch === 'function') closeMessageSearch();
+    const row = findMessageRow(id);
+    if (row && row.offsetParent !== null) { pendingJumpId = null; flashMessageRow(row); return; }
+    if (messagesHaveMore && messageLimit < MESSAGE_MAX) {
+        pendingJumpId = id;
+        showToast('원래 메시지를 찾는 중…');
+        loadOlderMessages();
+        return;
+    }
+    pendingJumpId = null;
+    showToast('원래 메시지를 찾을 수 없어요 (지워졌거나 너무 예전 메시지)');
+}
+function continueJump() {
+    const id = pendingJumpId;
+    const row = findMessageRow(id);
+    if (row) { pendingJumpId = null; setTimeout(() => flashMessageRow(row), 50); return; }
+    if (messagesHaveMore && messageLimit < MESSAGE_MAX) { setTimeout(() => { if (pendingJumpId === id) loadOlderMessages(); }, 50); return; }
+    pendingJumpId = null;
+    showToast('원래 메시지를 찾을 수 없어요 (지워졌거나 너무 예전 메시지)');
 }
 
 // ==========================================

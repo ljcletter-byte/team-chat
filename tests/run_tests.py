@@ -2118,6 +2118,33 @@ def main():
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
+        print("[37] 답장 인용 누르면 원래 메시지로")
+        db = seed()
+        db["rooms"]["-Room0009"] = {"title": "가짜 긴방", "createdBy": "tester2", "createdAt": NOW - 99_000_000, "lastMessage": "답", "lastTimestamp": NOW - 1000,
+                                    "members": {"tester1": True, "tester2": True}, "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"},
+                                    "membersJoinedAt": {"tester1": NOW - 99_000_000, "tester2": NOW - 99_000_000}, "readStatus": {"tester1": NOW}}
+        msgs9 = {f"-B{i:04d}": {"senderId": "tester2" if i % 2 else "tester1", "senderName": "가짜아빠" if i % 2 else "가짜엄마",
+                                "text": f"글 {i}", "timestamp": NOW - 9_000_000 + i * 30_000} for i in range(250)}
+        msgs9["-B0248"]["replyTo"] = {"id": "-B0200", "senderName": "가짜엄마", "text": "글 200"}
+        msgs9["-B0249"]["replyTo"] = {"id": "-B0010", "senderName": "가짜엄마", "text": "글 10"}
+        msgs9["-B0247"]["replyTo"] = {"id": "-Bnone", "senderName": "가짜엄마", "text": "지운 글"}
+        db["messages"]["-Room0009"] = msgs9
+        ctx, page = new_page(browser, db)
+        login(page, "tester1")
+        page.click("#room-item--Room0009"); page.wait_for_timeout(600)
+        flash = lambda mid: page.evaluate(f"(() => {{ const r = findMessageRow('{mid}'); return !!r && r.classList.contains('msg-flash'); }})()")
+        page.locator(".msg-row[data-msg-id='-B0248'] .reply-quote").click(); page.wait_for_timeout(900)
+        check("불러온 메시지면 바로 그 자리로 이동·반짝", flash("-B0200")
+              and page.evaluate("(() => { const b = document.getElementById('msg-box').getBoundingClientRect(); const r = findMessageRow('-B0200').getBoundingClientRect(); return r.top >= b.top - 2 && r.bottom <= b.bottom + 2; })()"))
+        page.wait_for_timeout(1900)
+        page.locator(".msg-row[data-msg-id='-B0249'] .reply-quote").click(); page.wait_for_timeout(1500)
+        check("예전 메시지면 이전 대화를 더 불러와서 찾음", flash("-B0010") and page.locator("#msg-box .msg-row").count() >= 240)
+        page.locator(".msg-row[data-msg-id='-B0247'] .reply-quote").click(); page.wait_for_timeout(1500)
+        check("없는 메시지면 안내", "찾을 수 없어요" in page.inner_text("#wm-toast"))
+        check("인용을 눌러도 길게 누르기 시트는 안 열림", not page.is_visible("#msg-action-sheet") if page.locator("#msg-action-sheet").count() else True)
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

@@ -1077,3 +1077,8 @@ button.msg-unread:hover { text-decoration: underline; }
 .rename-actions .btn { width: 100%; justify-content: center; }
 .chat-input-area { align-items: flex-end; }
 .input-wrap #sticker-btn { top: auto; bottom: 0; }
+.reply-quote[role="button"] { cursor: pointer; }
+.reply-quote[role="button"]:active { opacity: .6; }
+@keyframes msgFlash { 0%, 60% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
+.msg-row.msg-flash { animation: msgFlash 1.8s ease-out; border-radius: .75rem; }
+@media (prefers-reduced-motion: reduce) { .msg-row.msg-flash { animation: none; outline: 2px solid var(--accent); } }

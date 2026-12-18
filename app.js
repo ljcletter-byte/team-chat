@@ -1440,6 +1440,103 @@ async function saveMessageToMemo(msgId) {
     }
 }
 
+// ==========================================
+// 🏷️ 방 이름: 나만 보는 이름(rooms/{방}/customTitles/{내 아이디}) > 나와의 채팅 > 1:1이면 상대 이름 > 방 제목
+// 1:1 방에 사람이 더 들어왔거나(초대) 내가 없는 방(관리자 보기)이면 사람 이름들을 이어서 보여 줌.
+// ==========================================
+const ROOM_TITLE_MAX = 30;
+function personName(room, uid) {
+    const info = (room && room.membersInfo) || {};
+    return String((usersCache[uid] && usersCache[uid].name) || (typeof info[uid] === 'string' ? info[uid] : '') || uid);
+}
+function roomMemberIdList(room) {
+    const ids = new Set();
+    if (room && room.members && typeof room.members === 'object') Object.keys(room.members).forEach(k => ids.add(k));
+    if (room && room.membersInfo && typeof room.membersInfo === 'object') Object.keys(room.membersInfo).forEach(k => ids.add(k));
+    return [...ids];
+}
+function directPartnerId(room) {
+    if (!room || !room.isDirect || room.isSelf === true || !currentUser) return null;
+    const ids = roomMemberIdList(room);
+    const others = ids.filter(id => id !== currentUser.id);
+    return (ids.includes(currentUser.id) && others.length === 1) ? others[0] : null;
+}
+function joinNames(names) {
+    return names.length > 3 ? `${names.slice(0, 3).join(', ')} 외 ${names.length - 3}명` : names.join(', ');
+}
+function roomDisplayName(room) {
+    if (!room) return '대화방';
+    const me = currentUser && currentUser.id;
+    const custom = me && room.customTitles && typeof room.customTitles[me] === 'string' ? room.customTitles[me].trim() : '';
+    if (custom) return custom.slice(0, ROOM_TITLE_MAX);
+    if (room.isSelf === true) return '나와의 채팅';
+    if (room.isDirect) {
+        const pid = directPartnerId(room);
+        if (pid) return personName(room, pid);
+        const ids = roomMemberIdList(room);
+        const others = ids.filter(id => id !== me);
+        if (ids.includes(me) && !others.length) return '대화 상대가 나간 방';
+        return joinNames((ids.includes(me) ? others : ids).map(id => personName(room, id))) || String(room.title || '대화방');
+    }
+    return String(room.title || '대화방');
+}
+
+function openRenameRoom() {
+    if (!currentRoomId || !currentRoomData) return;
+    const modal = document.getElementById('rename-modal');
+    if (!modal) return;
+    const room = currentRoomData;
+    const me = currentUser && currentUser.id;
+    const hasCustom = !!(room.customTitles && me && room.customTitles[me]);
+    const canAll = !room.isDirect && room.isSelf !== true;
+    document.getElementById('rename-input').value = roomDisplayName(room);
+    document.getElementById('rename-all-btn').style.display = canAll ? 'inline-flex' : 'none';
+    document.getElementById('rename-reset-btn').style.display = hasCustom ? 'inline-flex' : 'none';
+    document.getElementById('rename-hint').innerText = canAll
+        ? '"나에게만"은 내 화면에서만, "모두에게"는 방 사람 모두의 화면에서 바뀌어요.'
+        : '1:1 대화방 이름은 내 화면에서만 바뀌어요.';
+    modal.style.display = 'flex';
+    setTimeout(() => document.getElementById('rename-input')?.select(), 50);
+}
+function closeRenameRoom() {
+    const modal = document.getElementById('rename-modal');
+    if (modal) modal.style.display = 'none';
+}
+async function saveRoomName(forAll) {
+    if (!currentRoomId || !currentUser || !currentRoomData) return;
+    const name = (document.getElementById('rename-input')?.value || '').trim().slice(0, ROOM_TITLE_MAX);
+    if (!name) return alert('방 이름을 적어 주세요.');
+    const roomId = currentRoomId;
+    try {
+        if (forAll) {
+            if (currentRoomData.isDirect || currentRoomData.isSelf === true) return;
+            await database.ref(`rooms/${roomId}`).update({ title: name, [`customTitles/${currentUser.id}`]: null });
+            await database.ref(`messages/${roomId}`).push({
+                senderId: 'system', senderName: '시스템',
+                text: `${currentUser.name}님이 방 이름을 '${name}'(으)로 바꿨습니다.`, timestamp: Date.now()
+            });
+            showToast('모두에게 방 이름을 바꿨어요.');
+        } else {
+            await database.ref(`rooms/${roomId}/customTitles/${currentUser.id}`).set(name);
+            showToast('내 화면에서 방 이름을 바꿨어요.');
+        }
+        closeRenameRoom();
+    } catch (e) {
+        console.error('방 이름 바꾸기 실패:', e);
+        alert('방 이름을 바꾸지 못했습니다.');
+    }
+}
+async function resetRoomName() {
+    if (!currentRoomId || !currentUser) return;
+    try {
+        await database.ref(`rooms/${currentRoomId}/customTitles/${currentUser.id}`).remove();
+        showToast('원래 이름으로 되돌렸어요.');
+        closeRenameRoom();
+    } catch (e) {
+        console.error('방 이름 되돌리기 실패:', e);
+    }
+}
+
 // 📝 나와의 채팅(rooms/{방}.isSelf = true, 사람은 나 하나).
 // 방 정보(rooms)는 회원 누구나 읽을 수 있으므로, 나와의 채팅의 방 미리보기에는 글 내용을 적지 않습니다.
 const SELF_PREVIEW = '📝 나에게 보낸 메시지';
@@ -1632,11 +1729,7 @@ async function enterChatRoom(roomId, roomTitle) {
             currentRoomMembersJoinedAt = room.membersJoinedAt || {}; // 🛠️ [수정] 대화방 멤버별 입장 시각 불러오기
 
             if (room.createdBy === currentUser.id) isOwner = true;
-            if (room.isSelf === true) displayTitle = '나와의 채팅';
-            if (room.isDirect && room.membersInfo) {
-                const partnerId = Object.keys(room.membersInfo).find(id => id !== currentUser.id);
-                if (partnerId) displayTitle = room.membersInfo[partnerId];
-            }
+            displayTitle = roomDisplayName(room);
         }
 
         const titleEl = document.getElementById('chat-room-title');
@@ -1664,6 +1757,7 @@ async function enterChatRoom(roomId, roomTitle) {
                     <button class="menu-item" onclick="closeChatMenu(); openChecklist()"><i class="fa-solid fa-list-check"></i>체크리스트</button>
                     <button class="menu-item" onclick="closeChatMenu(); openMessageSearch()"><i class="fa-solid fa-magnifying-glass"></i>대화 검색</button>
                     <button class="menu-item" onclick="closeChatMenu(); openGallery()"><i class="fa-regular fa-images"></i>사진 모아보기</button>
+                    <button class="menu-item" onclick="closeChatMenu(); openRenameRoom()"><i class="fa-solid fa-pen"></i>방 이름 바꾸기</button>
                     <button class="menu-item" onclick="closeChatMenu(); openBackgroundPicker()"><i class="fa-solid fa-palette"></i>배경 바꾸기</button>
                     <button class="menu-item" onclick="closeChatMenu(); toggleScheduleModal()"><i class="fa-regular fa-calendar"></i>함께 보는 일정</button>
                     <div class="menu-sep"></div>
@@ -2618,6 +2712,8 @@ async function createPoll() {
 const NOTICE_MAX = 300;
 
 function onRoomDataChanged(room) {
+    const titleEl = document.getElementById('chat-room-title');
+    if (titleEl && room) titleEl.innerText = roomDisplayName(room);
     renderNotice();
     updateChecklistViews();
     if (typeof renderEventBanner === 'function') renderEventBanner(room.schedules);
@@ -3262,14 +3358,7 @@ function openForwardPicker(msgId) {
         sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.style.display = 'none'; });
         document.body.appendChild(sheet);
     }
-    const nameOf = (r) => {
-        if (r.room.isSelf === true) return '나와의 채팅';
-        if (r.room.isDirect && r.room.membersInfo && currentUser) {
-            const pid = Object.keys(r.room.membersInfo).find(id => id !== currentUser.id);
-            if (pid) return String(r.room.membersInfo[pid] || '대화방');
-        }
-        return String(r.room.title || '대화방');
-    };
+    const nameOf = (r) => roomDisplayName(r.room);
     sheet.innerHTML = `<div class="sheet" role="menu"><div class="sheet-preview"><b>어느 방으로 보낼까요?</b></div>
         <div class="forward-list">${rooms.length ? rooms.map(r => `<button class="sheet-btn" data-room="${escapeHtml(r.roomId)}"><i class="fa-regular fa-comment"></i><span></span></button>`).join('') : '<div class="empty" style="padding:1rem"><span>보낼 수 있는 다른 대화방이 없어요.</span></div>'}</div>
         <button class="sheet-btn cancel" data-act="cancel">닫기</button></div>`;
@@ -4011,14 +4100,10 @@ function renderRoomList() {
             const isMuted = isRoomMuted(roomId);
             const memberCount = Object.keys(room.membersInfo || room.members || {}).length;
 
-            let displayTitle = room.title || '대화방';
-            let partnerId = null;
-            if (room.isDirect && room.membersInfo && currentUser) {
-                partnerId = Object.keys(room.membersInfo).find(id => id !== currentUser.id) || null;
-                if (partnerId) displayTitle = room.membersInfo[partnerId];
-            }
+            let displayTitle = roomDisplayName(room);
+            let partnerId = directPartnerId(room);
             const selfRoom = room.isSelf === true;
-            if (selfRoom && currentUser) { displayTitle = '나와의 채팅'; partnerId = currentUser.id; }
+            if (selfRoom && currentUser) partnerId = currentUser.id;
 
             const roomDiv = document.createElement('div');
             roomDiv.className = `chat-room-item ${currentRoomId === roomId ? 'active-room' : ''}`;

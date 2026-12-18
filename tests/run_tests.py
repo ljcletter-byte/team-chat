@@ -1911,6 +1911,52 @@ def main():
         check("잠근 뒤: 방 알림 끄기 기록 됨", attempt(page, "await database.ref('rooms/-Room0001/mutedBy/tester1').set(true)") == "ok")
         ctx.close()
 
+        print("[32] 방 이름 표시·바꾸기")
+        db = seed()
+        mk = lambda title, members, direct: {"title": title, "isDirect": direct, "createdBy": "tester1", "createdAt": NOW - 9_000_000, "lastMessage": "글", "lastTimestamp": NOW - 9_000_000,
+                                             "members": {m: True for m in members}, "membersInfo": {m: db["users"][m]["name"] if m in db["users"] else m for m in members},
+                                             "membersJoinedAt": {m: NOW - 9_000_000 for m in members}}
+        db["rooms"]["-D1"] = mk("가짜엄마, 가짜아빠", ["tester1", "tester2"], True)
+        db["rooms"]["-D2"] = mk("가짜엄마, 가짜아빠", ["tester1", "tester2", "tester3"], True)
+        db["rooms"]["-D3"] = mk("가짜아빠, 가짜동생", ["tester2", "tester3"], True)
+        db["rooms"]["-D1"]["membersInfo"]["tester2"] = "예전이름"
+        for r in ["-D1", "-D2", "-D3"]: db["messages"][r] = {"-A0001": {"senderId": "system", "senderName": "시스템", "text": "방", "timestamp": NOW - 9_000_000}}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); page.wait_for_timeout(500)
+        name = lambda rid: page.locator(f"#room-item-{rid} .room-name").inner_text().strip()
+        check("1:1 방은 상대의 지금 이름(예전 이름 아님)", name("-D1").startswith("가짜아빠"))
+        check("1:1 방에 사람을 더 초대했으면 이름들을 이어서", name("-D2").startswith("가짜아빠, 가짜동생") or name("-D2").startswith("가짜동생, 가짜아빠"))
+        page.click("#room-item--Room0001"); page.wait_for_timeout(400)
+        page.click("#chat-header-actions button[aria-label='메뉴']"); page.click("#chat-menu .menu-item:has-text('방 이름 바꾸기')")
+        check("⋯ → 방 이름 바꾸기(지금 이름이 채워짐, 단체방은 '모두에게'도)", page.is_visible("#rename-modal") and page.input_value("#rename-input") == "가짜 가족방"
+              and page.is_visible("#rename-all-btn") and not page.is_visible("#rename-reset-btn"))
+        page.fill("#rename-input", "<b>우리집</b>"); page.click("#rename-modal .btn-primary"); page.wait_for_timeout(400)
+        r = page.evaluate("__fakeDump()")["rooms"]["-Room0001"]
+        check("나에게만: 내 이름표만 저장(방 제목 그대로), 위쪽 제목 바뀜(글자 그대로)", r.get("customTitles") == {"tester1": "<b>우리집</b>"} and r["title"] == "가짜 가족방"
+              and page.inner_text("#chat-room-title") == "<b>우리집</b>")
+        page.evaluate("backToRoomList()"); page.wait_for_timeout(300)
+        check("대화 목록에도 내 이름표", name("-Room0001").startswith("<b>우리집</b>"))
+        page.click("#room-item--Room0001"); page.wait_for_timeout(300)
+        page.evaluate("openRenameRoom()")
+        check("내 이름표가 있으면 '원래 이름으로'", page.is_visible("#rename-reset-btn"))
+        page.click("#rename-reset-btn"); page.wait_for_timeout(300)
+        check("원래 이름으로 되돌리기", page.inner_text("#chat-room-title") == "가짜 가족방" and not page.evaluate("__fakeDump()")["rooms"]["-Room0001"].get("customTitles"))
+        page.evaluate("openRenameRoom()"); page.fill("#rename-input", "새 가족방"); page.click("#rename-all-btn"); page.wait_for_timeout(400)
+        dump = page.evaluate("__fakeDump()")
+        check("모두에게: 방 제목 바뀜 + 안내 메시지", dump["rooms"]["-Room0001"]["title"] == "새 가족방" and page.inner_text("#chat-room-title") == "새 가족방"
+              and any("방 이름을 '새 가족방'" in str(m.get("text")) for m in dump["messages"]["-Room0001"].values()))
+        page.evaluate("backToRoomList()"); page.click("#room-item--D1"); page.wait_for_timeout(400)
+        page.evaluate("openRenameRoom()")
+        check("1:1 방은 '나에게만'만", not page.is_visible("#rename-all-btn") and "내 화면에서만" in page.inner_text("#rename-hint"))
+        page.evaluate("closeRenameRoom()")
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        ctx, page = new_page(browser, db)
+        login(page, "boss"); page.wait_for_timeout(500)
+        check("관리자 보기: 남의 1:1 방은 두 사람 이름", page.locator("#room-item--D3 .room-name").inner_text().strip().startswith(("가짜아빠, 가짜동생", "가짜동생, 가짜아빠")))
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

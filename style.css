@@ -1066,3 +1066,5 @@ button.msg-unread:hover { text-decoration: underline; }
 .sched-msg-body { flex: 1; min-width: 0; }
 .sched-msg-when { font-size: .8125rem; font-weight: 700; color: var(--accent-text); }
 .sched-msg-preview { font-size: .875rem; color: var(--text-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rename-actions { display: flex; flex-direction: column; gap: .5rem; }
+.rename-actions .btn { width: 100%; justify-content: center; }

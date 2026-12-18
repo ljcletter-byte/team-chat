@@ -100,8 +100,18 @@
 
   const listeners = []; // {path, limit, cb, last}
 
-  function queryValue(parts, limit) {
+  function queryValue(parts, limit, opts) {
     let v = getAt(parts);
+    if (v && typeof v === 'object' && opts && opts.orderBy) {
+      // orderByChild(child).startAt(x) 흉내: child 값 순으로 정렬하고 x 이상만
+      let keys = Object.keys(v).filter((k) => {
+        const c = v[k] && typeof v[k] === 'object' ? v[k][opts.orderBy] : undefined;
+        return opts.startAt === undefined || (typeof c === 'number' && c >= opts.startAt);
+      });
+      keys.sort((a, b) => ((v[a] || {})[opts.orderBy] || 0) - ((v[b] || {})[opts.orderBy] || 0) || (a < b ? -1 : 1));
+      if (limit) keys = keys.slice(-limit);
+      const out = {}; keys.forEach((k) => (out[k] = v[k])); return out;
+    }
     if (limit && v && typeof v === 'object') {
       const keys = sortedKeys(v).slice(-limit);
       const out = {}; keys.forEach((k) => (out[k] = v[k])); v = out;
@@ -132,9 +142,10 @@
     }, 0);
   }
 
-  function Query(parts, limit) { this._parts = parts; this._limit = limit || 0; this.key = parts.length ? parts[parts.length - 1] : null; }
-  Query.prototype.limitToLast = function (n) { return new Query(this._parts, n); };
-  Query.prototype.orderByChild = function () { return this; };
+  function Query(parts, limit, opts) { this._parts = parts; this._limit = limit || 0; this._opts = opts || null; this.key = parts.length ? parts[parts.length - 1] : null; }
+  Query.prototype.limitToLast = function (n) { return new Query(this._parts, n, this._opts); };
+  Query.prototype.orderByChild = function (c) { return new Query(this._parts, this._limit, Object.assign({}, this._opts, { orderBy: c })); };
+  Query.prototype.startAt = function (x) { return new Query(this._parts, this._limit, Object.assign({}, this._opts, { startAt: x })); };
   Query.prototype.orderByKey = function () { return this; };
   Query.prototype.once = function (event, cb) {
     countRead(this._parts, 'once');
@@ -142,7 +153,8 @@
       const err = permissionError('read', this._parts.join('/'));
       return new Promise((resolve, reject) => setTimeout(() => reject(err), 0));
     }
-    const snap = new Snapshot(this.key, clone(queryValue(this._parts, this._limit)));
+    stats.lastQuery = { path: this._parts.join('/'), opts: this._opts };
+    const snap = new Snapshot(this.key, clone(queryValue(this._parts, this._limit, this._opts)));
     return new Promise((resolve) => setTimeout(() => { if (typeof cb === 'function') cb(snap); resolve(snap); }, 0));
   };
   Query.prototype.on = function (event, cb) {

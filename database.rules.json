@@ -80,7 +80,10 @@
               ".write": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists()) && $voteUser === root.child('authUsers').child(auth.uid).val() && data.parent().parent().child('type').val() === 'poll' && data.parent().parent().child('closed').val() !== true && newData.parent().parent().child('type').val() === 'poll' && (!newData.exists() || (newData.isNumber() && newData.val() >= 0 && newData.val() < 6))"
             }
           }
-        }
+        },
+        ".indexOn": [
+          "timestamp"
+        ]
       }
     },
     "resets": {
@@ -121,6 +124,15 @@
         ".read": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid",
         "$sid": {
           ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || (newData.child('roomId').isString() && (root.child('rooms').child(newData.child('roomId').val()).child('members').child($userId).exists() || root.child('rooms').child(newData.child('roomId').val()).child('membersInfo').child($userId).exists()) && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 1000 && newData.child('sendAt').isNumber() && newData.child('sendAt').val() > now && newData.child('sendAt').val() < now + 31622400000 && newData.child('createdAt').isNumber()))"
+        }
+      }
+    },
+    "media": {
+      "$roomId": {
+        ".read": "auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (((root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin')) && root.child('rooms').child($roomId).child('isSelf').val() !== true) || root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists())",
+        ".write": "auth != null && !newData.exists() && ((auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin'))) || (auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('rooms').child($roomId).child('createdBy').val() === root.child('authUsers').child(auth.uid).val()) || !root.child('rooms').child($roomId).exists())",
+        "$mediaId": {
+          ".write": "(auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists()) && !data.exists() && newData.child('by').val() === root.child('authUsers').child(auth.uid).val() && (newData.child('kind').val() === 'image' || newData.child('kind').val() === 'file') && newData.child('data').isString() && newData.child('data').val().beginsWith('data:') && newData.child('data').val().length < 3000000 && newData.child('at').isNumber()) || (!newData.exists() && ((auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('rooms').child($roomId).child('members').child(root.child('authUsers').child(auth.uid).val()).exists() || root.child('rooms').child($roomId).child('membersInfo').child(root.child('authUsers').child(auth.uid).val()).exists()) && data.child('by').val() === root.child('authUsers').child(auth.uid).val()) || (auth != null && root.child('authUsers').child(auth.uid).exists() && root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('authUid').val() === auth.uid && (root.child('users').child(root.child('authUsers').child(auth.uid).val()).child('role').val() === 'admin' || root.child('authUsers').child(auth.uid).val().contains('admin')))))"
         }
       }
     }

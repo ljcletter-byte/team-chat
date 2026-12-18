@@ -981,9 +981,14 @@ def main():
         check("사진 여러 장을 한 번에 보냄(사진 아닌 파일은 빼고)", len(imgs) == 2, str(len(imgs)))
         check("방 목록 미리보기 '사진 2장'", page.evaluate("__fakeDump()")["rooms"]["-Room0001"]["lastMessage"] == "📷 사진 2장을 보냈습니다.")
         check("사진을 두 번 저장하지 않음(content 없음)", all("content" not in m for m in imgs))
-        big = [m for m in imgs if m["imageUrl"].startswith("data:image/jpeg")]
-        dims = page.evaluate("""(src) => new Promise(r => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.src = src; })""", big[0]["imageUrl"]) if big else None
-        check("큰 사진은 자동으로 줄여서(긴 변 1600px) 보냄", bool(big) and dims == [1600, 1067] and len(big[0]["imageUrl"]) < 2.8 * 1024 * 1024, str(dims))
+        media = page.evaluate("__fakeDump()").get("media", {}).get("-Room0001", {})
+        fulls = [media[m["mediaId"]]["data"] for m in imgs if m.get("mediaId") in media]
+        big = [f for f in fulls if f.startswith("data:image/jpeg")]
+        dims = page.evaluate("""(src) => new Promise(r => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.src = src; })""", big[0]) if big else None
+        check("큰 사진은 자동으로 줄여서(긴 변 1600px) 원본 칸에 따로 저장", bool(big) and dims == [1600, 1067] and len(big[0]) < 2.8 * 1024 * 1024, str(dims))
+        tdims = [page.evaluate("""(src) => new Promise(r => { const i = new Image(); i.onload = () => r(Math.max(i.naturalWidth, i.naturalHeight)); i.src = src; })""", m["thumb"]) for m in imgs]
+        check("메시지에는 작은 미리보기만(긴 변 480px 이하·원본 없음)", all(m.get("thumb", "").startswith("data:image/jpeg") and "imageUrl" not in m for m in imgs)
+              and all(x <= 480 for x in tdims) and max(len(m["thumb"]) for m in imgs) < 120000, str(tdims))
         check("사진이 화면에 보임(한 번에 보낸 2장은 한 묶음)", page.locator("#msg-box .msg-album .album-tile img").count() == 2)
         page.set_input_files("#chat-image-input", [make_png(page, f"p{i}.png", 30, 30) for i in range(11)])
         page.wait_for_timeout(2500)
@@ -1529,7 +1534,9 @@ def main():
         page.dispatch_event(f"#msg-{img} img", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=forward]")
         page.click("#forward-sheet .forward-list .sheet-btn:has-text('가짜 둘째방')"); page.wait_for_timeout(400)
         fw = [x for x in page.evaluate("__fakeDump()")["messages"]["-Room0002"].values() if x.get("type") == "image"]
-        check("사진도 전달", len(fw) == 1 and fw[0]["imageUrl"].startswith("data:image/"))
+        md2 = page.evaluate("__fakeDump()").get("media", {}).get("-Room0002", {})
+        check("사진도 전달(받는 방에 원본 복사)", len(fw) == 1 and fw[0].get("thumb", "").startswith("data:image/") and fw[0].get("mediaId") in md2
+              and md2[fw[0]["mediaId"]]["data"].startswith("data:image/"))
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
@@ -2040,6 +2047,53 @@ def main():
             check(f"[{label}] 1:1 방에서 초대하면 새 단체방(세 명)으로, 1:1 방은 그대로", nid != "-D3" and not nroom.get("isDirect")
                   and sorted(nroom.get("members", {})) == ["tester1", "tester2", "tester3"] and sorted(dump["rooms"]["-D3"]["members"]) == ["tester1", "tester3"]
                   and any("새 대화방" in str(m.get("text")) for m in (dump["messages"].get(nid) or {}).values()))
+            check(f"[{label}] 화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+            ctx.close()
+
+        print("[35] 사진·파일 원본 따로 두기·안 읽은 수는 새 글만")
+        for mode in ("open", "rules"):
+            label = "기본" if mode == "open" else "잠근 뒤"
+            if mode == "open":
+                db = seed(); acc = None
+            else:
+                db, acc = linked_seed()
+            db["rooms"]["-Room0002"] = {"title": "남의 방", "createdBy": "tester2", "createdAt": NOW, "lastMessage": "", "lastTimestamp": NOW,
+                                        "members": {"tester2": True, "tester3": True}, "membersInfo": {"tester2": "가짜아빠", "tester3": "가짜동생"}}
+            db["media"] = {"-Room0002": {"-M1": {"by": "tester2", "kind": "image", "data": "data:image/jpeg;base64,AAAA", "at": NOW}}}
+            ctx, page = new_page(browser, db, rules=(mode == "rules"), accounts=acc)
+            login(page, "tester1"); enter_room(page)
+            page.set_input_files("#chat-image-input", [make_png(page, "v.png", 2000, 1200, noise=True)]); page.wait_for_timeout(1500)
+            dump = page.evaluate("__fakeDump()")
+            mid, m = [(k, x) for k, x in dump["messages"]["-Room0001"].items() if x.get("type") == "image"][0]
+            full = dump["media"]["-Room0001"][m["mediaId"]]["data"]
+            check(f"[{label}] 원본은 media에, 메시지는 미리보기만(원본보다 훨씬 작음)", len(m["thumb"]) * 4 < len(full) and dump["media"]["-Room0001"][m["mediaId"]]["by"] == "tester1")
+            page.evaluate("Object.keys(mediaCache).forEach(k => delete mediaCache[k])")
+            page.locator(f"#msg-{mid} img.msg-image").click(); page.wait_for_timeout(600)
+            check(f"[{label}] 크게 보면 원본을 불러와 바꿔 끼움·저장도 원본", page.get_attribute("#image-viewer-img", "src") == full and page.get_attribute("#viewer-save", "href") == full)
+            page.evaluate("closeImageViewer()")
+            page.evaluate("window.confirm = () => true")
+            page.dispatch_event(f"#msg-{mid} img.msg-image", "contextmenu"); page.click("#msg-action-sheet .sheet-btn[data-act=delete]"); page.wait_for_timeout(500)
+            dump = page.evaluate("__fakeDump()")
+            check(f"[{label}] 사진을 지우면 원본도 지움", m["mediaId"] not in (dump.get("media", {}).get("-Room0001") or {}) and "thumb" not in dump["messages"]["-Room0001"][mid])
+            if mode == "rules":
+                check("잠근 뒤: 내가 없는 방의 원본은 못 읽음", attempt(page, "await database.ref('media/-Room0002/-M1').once('value')") == "PERMISSION_DENIED")
+                check("잠근 뒤: 남 이름으로 원본 못 씀", attempt(page, "await database.ref('media/-Room0001/-X').set({by:'tester2', kind:'image', data:'data:image/jpeg;base64,AA', at: 1})") == "PERMISSION_DENIED")
+                check("잠근 뒤: 이상한 원본(종류·주소) 거절", attempt(page, "await database.ref('media/-Room0001/-Y').set({by:'tester1', kind:'html', data:'javascript:1', at: 1})") == "PERMISSION_DENIED")
+                page.evaluate("database.ref('media/-Room0001/-Z').set({by:'tester1', kind:'image', data:'data:image/jpeg;base64,AA', at: 1})"); page.wait_for_timeout(200)
+                check("잠근 뒤: 이미 있는 원본은 덮어쓰지 못함", attempt(page, "await database.ref('media/-Room0001/-Z').set({by:'tester1', kind:'image', data:'data:image/jpeg;base64,BB', at: 2})") == "PERMISSION_DENIED")
+            # 안 읽은 수: 읽은 뒤의 글만 받기 (남 이름으로 글을 쓸 수 없는 잠근 모드에서는 건너뜀)
+            if mode == "rules":
+                check(f"[{label}] 화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+                ctx.close()
+                continue
+            page.evaluate("backToRoomList()"); page.wait_for_timeout(200)
+            page.evaluate("database.ref('rooms/-Room0001/readStatus/tester1').set(Date.now() - 50)")
+            page.evaluate("database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'새 글 1', timestamp: Date.now()}); database.ref('messages/-Room0001').push({senderId:'tester2', senderName:'가짜아빠', text:'새 글 2', timestamp: Date.now() + 1}); database.ref('rooms/-Room0001').update({lastTimestamp: Date.now() + 1})")
+            page.wait_for_timeout(700)
+            q = page.evaluate("window.__fakeStats.lastQuery")
+            badge = page.locator("#room-item--Room0001 .badge")
+            check(f"[{label}] 안 읽은 수는 읽은 뒤의 글만 받아서 셈(2)", badge.count() == 1 and badge.inner_text().strip() == "2"
+                  and q and q["opts"] and q["opts"].get("orderBy") == "timestamp" and q["opts"].get("startAt"), str(q) + " | " + page.inner_text("#chat-list")[:150].replace(chr(10), " "))
             check(f"[{label}] 화면 오류 없음", not page.__errors, "; ".join(page.__errors))
             ctx.close()
 

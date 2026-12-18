@@ -2004,7 +2004,7 @@ function listenMessages(roomId, keepLimit) {
             const kept = [];
             visible.forEach((item) => {
                 const m = item.msg;
-                const src = (!m.isDeleted && m.type === 'image') ? safeUrl(m.imageUrl || m.content || '', true) : '';
+                const src = (!m.isDeleted && m.type === 'image') ? msgImageSrc(m) : '';
                 const head = kept[kept.length - 1];
                 // 묶음 안에서 지운 사진은 자리만 빠짐(묶음이 나뉘지 않게)
                 if (m.isDeleted && typeof m.album === 'string' && head && head.msg.album === m.album && head.msg.senderId === m.senderId && albumPhotos[head.msgId]) return;
@@ -2023,7 +2023,7 @@ function listenMessages(roomId, keepLimit) {
         }
         albumMembers.forEach(({ item, src }) => {
             renderedMessages[item.msgId] = {
-                senderName: displayNameOf(item.msg.senderId, item.msg.senderName), myReaction: null, text: '', imgSrc: src, timestamp: item.msg.timestamp || 0,
+                senderName: displayNameOf(item.msg.senderId, item.msg.senderName), myReaction: null, text: '', imgSrc: src, mediaId: typeof item.msg.mediaId === 'string' ? item.msg.mediaId : '', timestamp: item.msg.timestamp || 0,
                 searchText: '', noticeText: '', pollNotice: '', replyText: '사진', isMe: item.isMe, isDeleted: false, editable: false, forwardable: true
             };
         });
@@ -2078,7 +2078,7 @@ function listenMessages(roomId, keepLimit) {
             }
 
             let contentHtml = '';
-            const imgSrc = safeUrl(msg.imageUrl || (msg.type === 'image' ? msg.content : ''), true);
+            const imgSrc = msgImageSrc(msg);
             const isImageMsg = !!(msg.imageUrl || msg.type === 'image');
 
             if (msg.isDeleted) {
@@ -2103,8 +2103,8 @@ function listenMessages(roomId, keepLimit) {
             } else if (!replyQuoteHtml && emojiOnlyCount(msg.text) > 0) {
                 contentHtml = renderBigEmoji(msg.text);
             } else if (msg.type === 'file') {
-                const ok = typeof msg.fileData === 'string' && msg.fileData.startsWith('data:');
-                if (ok) fileStore[msgId] = { data: msg.fileData, name: msg.fileName || 'file' };
+                const ok = (typeof msg.fileData === 'string' && msg.fileData.startsWith('data:')) || (typeof msg.mediaId === 'string' && !!msg.mediaId);
+                if (ok) fileStore[msgId] = { data: typeof msg.fileData === 'string' ? msg.fileData : '', mediaId: msg.mediaId || '', roomId: currentRoomId, name: msg.fileName || 'file' };
                 contentHtml = `
                     <div class="bubble bubble-target tail msg-file">
                         <span class="file-ic"><i class="fa-solid ${fileIconClass(msg.fileName)}"></i></span>
@@ -2121,6 +2121,7 @@ function listenMessages(roomId, keepLimit) {
                 myReaction: (msg.reactions && currentUser && REACTION_EMOJI[msg.reactions[currentUser.id]]) ? msg.reactions[currentUser.id] : null,
                 text: msg.isDeleted ? '' : (msg.type === 'sticker' ? stickerChar(msg.sticker) : msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
                 imgSrc: (!msg.isDeleted && isImageMsg && imgSrc) ? imgSrc : '',
+                mediaId: (!msg.isDeleted && typeof msg.mediaId === 'string') ? msg.mediaId : '',
                 timestamp: msg.timestamp || 0,
                 searchText: msg.isDeleted ? '' : (msg.type === 'checklist' ? String(msg.title || '') : msg.type === 'poll' ? pollQuestion(msg) : String(msg.text || msg.fileName || '')),
                 noticeText: (!msg.isDeleted && !msg.type && typeof msg.text === 'string') ? msg.text : '',
@@ -3459,15 +3460,21 @@ async function forwardMessage(msgId, targetRoomId, targetName) {
         let last = '';
         if (!msg.type && typeof msg.text === 'string') { out.text = msg.text; last = msg.text; }
         else if (msg.type === 'image') {
-            const src = safeUrl(msg.imageUrl || msg.content || '');
-            if (!src) return;
-            out.type = 'image'; out.imageUrl = src; last = '📷 사진을 보냈습니다.';
+            let full = safeUrl(msg.imageUrl || msg.content || '', true);
+            if (!full && msg.mediaId) full = safeUrl(await loadMedia(currentRoomId, msg.mediaId), true);
+            if (!full) return;
+            const t = msg.thumb ? { thumb: safeUrl(msg.thumb, true), w: msg.w || 0, h: msg.h || 0 } : await makeThumb(full);
+            out.type = 'image'; out.thumb = t.thumb; out.w = t.w; out.h = t.h;
+            out.mediaId = await saveMedia(targetRoomId, 'image', full);
+            last = '📷 사진을 보냈습니다.';
         } else if (msg.type === 'location') {
             const p = validLatLng(msg);
             if (!p) return;
             Object.assign(out, { type: 'location', lat: p.lat, lng: p.lng }); last = '📍 위치를 보냈습니다.';
-        } else if (msg.type === 'file' && typeof msg.fileData === 'string' && msg.fileData.startsWith('data:')) {
-            Object.assign(out, { type: 'file', fileName: safeFileName(msg.fileName), fileSize: Number(msg.fileSize) || 0, fileData: msg.fileData });
+        } else if (msg.type === 'file' && ((typeof msg.fileData === 'string' && msg.fileData.startsWith('data:')) || msg.mediaId)) {
+            const data = (typeof msg.fileData === 'string' && msg.fileData.startsWith('data:')) ? msg.fileData : await loadMedia(currentRoomId, msg.mediaId);
+            if (!data) return;
+            Object.assign(out, { type: 'file', fileName: safeFileName(msg.fileName), fileSize: Number(msg.fileSize) || 0, mediaId: await saveMedia(targetRoomId, 'file', data) });
             last = `📎 ${safeFileName(msg.fileName)}`;
         } else if (msg.type === 'sticker' && STICKER_CODES.has(msg.sticker)) {
             Object.assign(out, { type: 'sticker', sticker: msg.sticker }); last = '😊 스티커를 보냈습니다.';
@@ -3534,13 +3541,19 @@ async function deleteMessage(msgId) {
         const msgRef = database.ref(`messages/${currentRoomId}/${msgId}`);
         
         // 📌 1. Hard Delete 대신 Soft Delete 적용 (isDeleted 플래그 세팅)
+        const before = (await msgRef.once('value')).val() || {};
         await msgRef.update({
             isDeleted: true,
             text: "삭제된 메시지입니다.",
             content: null,
             imageUrl: null,
-            fileData: null
+            fileData: null,
+            thumb: null,
+            mediaId: null
         });
+        if (typeof before.mediaId === 'string' && before.mediaId) {
+            database.ref(`media/${currentRoomId}/${before.mediaId}`).remove().catch((e) => console.warn('원본 지우기 실패:', e));
+        }
 
         // 📌 2. 대화방의 lastMessage가 삭제된 메시지라면 상태 갱신
         const roomRef = database.ref(`rooms/${currentRoomId}`);
@@ -3567,6 +3580,7 @@ async function deleteChatRoom(roomId) {
     try {
         setTypingStatus(false);
         await database.ref(`messages/${targetRoomId}`).remove();
+        await database.ref(`media/${targetRoomId}`).remove().catch((e) => console.warn('원본 지우기 실패:', e));
         await database.ref(`rooms/${targetRoomId}`).remove();
         alert("대화방이 삭제되었습니다.");
         if (currentRoomId === targetRoomId) backToRoomList();
@@ -3813,6 +3827,43 @@ async function shrinkImage(file) {
 }
 
 let sendingPhotos = false;
+// ==========================================
+// 🗂️ 사진·파일 원본은 media/{방}/{id} = {by, kind, data, at}에 따로 두고, 메시지에는 작은 미리보기(thumb)와 mediaId만.
+// 방을 열거나 안 읽은 수를 셀 때 원본을 내려받지 않아 데이터 사용량(무료 한도 월 10GB)을 크게 줄임.
+// 예전 메시지(imageUrl·fileData가 메시지 안에 있는 것)는 그대로 보임.
+// ==========================================
+const THUMB_MAX = 480;
+const mediaCache = {}; // 'room/id' → data URL
+async function makeThumb(dataUrl) {
+    const img = await loadImageElement(dataUrl);
+    const scale = Math.min(1, THUMB_MAX / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+    canvas.height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return { thumb: canvas.toDataURL('image/jpeg', 0.7), w: img.naturalWidth || 0, h: img.naturalHeight || 0 };
+}
+async function saveMedia(roomId, kind, data) {
+    const ref = database.ref(`media/${roomId}`).push();
+    await ref.set({ by: currentUser.id, kind, data, at: Date.now() });
+    mediaCache[`${roomId}/${ref.key}`] = data;
+    return ref.key;
+}
+async function loadMedia(roomId, mediaId) {
+    const key = `${roomId}/${mediaId}`;
+    if (mediaCache[key]) return mediaCache[key];
+    const v = (await database.ref(`media/${roomId}/${mediaId}/data`).once('value')).val();
+    if (typeof v === 'string' && v.startsWith('data:')) mediaCache[key] = v;
+    return mediaCache[key] || '';
+}
+function msgImageSrc(msg) {
+    if (!msg || msg.isDeleted) return '';
+    return safeUrl(msg.thumb || msg.imageUrl || (msg.type === 'image' ? msg.content : '') || '', true);
+}
+
 async function sendImageMessage(fileInput) {
     const inputEl = (fileInput && fileInput.files) ? fileInput : document.getElementById('chat-image-input');
     if (!inputEl || !inputEl.files || !inputEl.files.length) return;
@@ -3838,12 +3889,16 @@ async function sendImageMessage(fileInput) {
             try {
                 const dataUrl = await shrinkImage(file);
                 if (!dataUrl || dataUrl.length > MAX_PHOTO_DATA_CHARS) { failed++; continue; }
+                const t = await makeThumb(dataUrl);
+                const mediaId = await saveMedia(roomId, 'image', dataUrl);
                 lastTs = Date.now();
                 await database.ref(`messages/${roomId}`).push({
                     senderId: currentUser.id,
                     senderName: currentUser.name,
                     type: 'image',
-                    imageUrl: dataUrl,
+                    thumb: t.thumb,
+                    mediaId,
+                    w: t.w, h: t.h,
                     timestamp: lastTs,
                     ...(album ? { album } : {})
                 });
@@ -3899,9 +3954,13 @@ function safeFileName(name) {
 }
 
 // 내려받을 때는 항상 "내려받기 전용"(application/octet-stream)으로 바꿔서, 파일이 브라우저 안에서 열려 실행되지 않게 합니다.
-function downloadFileMessage(msgId) {
+async function downloadFileMessage(msgId) {
     const f = fileStore[msgId];
     if (!f) return alert('파일을 열 수 없습니다.');
+    if (!f.data && f.mediaId) {
+        try { f.data = await loadMedia(f.roomId, f.mediaId); } catch (e) { console.error('파일 불러오기 실패:', e); }
+        if (!f.data) return alert('파일을 열 수 없습니다.');
+    }
     try {
         const comma = f.data.indexOf(',');
         if (!f.data.startsWith('data:') || comma < 0 || !/;base64$/i.test(f.data.slice(0, comma))) throw new Error('bad data');
@@ -3945,6 +4004,7 @@ async function sendFileMessage(fileInput) {
         for (const file of files) {
             try {
                 const data = await readFileAsDataURL(file);
+                const mediaId = await saveMedia(roomId, 'file', data);
                 lastTs = Date.now();
                 await database.ref(`messages/${roomId}`).push({
                     senderId: currentUser.id,
@@ -3952,7 +4012,7 @@ async function sendFileMessage(fileInput) {
                     type: 'file',
                     fileName: safeFileName(file.name),
                     fileSize: file.size,
-                    fileData: data,
+                    mediaId,
                     timestamp: lastTs
                 });
                 sent++;
@@ -4017,7 +4077,8 @@ async function getUnreadCount(roomId, room) {
 
     let count = 0, mention = false;
     try {
-        const msgSnap = await database.ref(`messages/${roomId}`).limitToLast(100).once('value');
+        // 내가 읽은 뒤에 온 메시지만 받음(서버의 timestamp 색인 사용) — 예전처럼 최근 100개를 통째로 받지 않음
+        const msgSnap = await database.ref(`messages/${roomId}`).orderByChild('timestamp').startAt(since + 1).limitToLast(100).once('value');
         msgSnap.forEach((msgChild) => {
             const msg = msgChild.val() || {};
             if (msg.senderId !== 'system' && msg.senderId !== currentUser?.id && msg.timestamp > since) {
@@ -4594,7 +4655,7 @@ let viewerIndex = 0;
 
 function roomPhotos() {
     return Object.keys(renderedMessages)
-        .map(id => ({ id, src: renderedMessages[id].imgSrc, ts: renderedMessages[id].timestamp, by: renderedMessages[id].senderName }))
+        .map(id => ({ id, src: renderedMessages[id].imgSrc, mediaId: renderedMessages[id].mediaId || '', ts: renderedMessages[id].timestamp, by: renderedMessages[id].senderName }))
         .filter(p => p.src)
         .sort((a, b) => a.ts - b.ts);
 }
@@ -4652,7 +4713,19 @@ function showViewerPhoto() {
     const p = viewerList[viewerIndex];
     if (!p) return;
     const img = document.getElementById('image-viewer-img');
-    if (img) img.src = p.src;
+    const full = p.mediaId && currentRoomId ? mediaCache[`${currentRoomId}/${p.mediaId}`] : '';
+    if (img) img.src = full || p.src;
+    // 원본은 크게 볼 때만 내려받음(먼저 미리보기를 보여 주고 바꿔 끼움)
+    if (p.mediaId && currentRoomId && !full) {
+        const idx = viewerIndex, roomId = currentRoomId;
+        loadMedia(roomId, p.mediaId).then((src) => {
+            const s = safeUrl(src, true);
+            if (!s || viewerList[viewerIndex] !== p || idx !== viewerIndex) return;
+            if (img) img.src = s;
+            const sv = document.getElementById('viewer-save');
+            if (sv) sv.href = s;
+        }).catch((e) => console.warn('원본 사진 불러오기 실패:', e));
+    }
     const many = viewerList.length > 1;
     const counter = document.getElementById('viewer-counter');
     if (counter) counter.innerText = many ? `${viewerIndex + 1} / ${viewerList.length}` : '';
@@ -4661,7 +4734,7 @@ function showViewerPhoto() {
     if (next) next.style.visibility = many && viewerIndex < viewerList.length - 1 ? 'visible' : 'hidden';
     const save = document.getElementById('viewer-save');
     if (save) {
-        save.href = p.src;
+        save.href = full || p.src;
         const dt = p.ts ? new Date(p.ts) : new Date();
         const pad = (n) => String(n).padStart(2, '0');
         save.download = `photo-${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}-${pad(dt.getHours())}${pad(dt.getMinutes())}${pad(dt.getSeconds())}.jpg`;
@@ -4916,6 +4989,7 @@ async function adminDeleteRoom(roomId, roomTitle) {
     if (!confirm(`[${roomTitle}] 대화방을 강제로 폐쇄하시겠습니까?`)) return;
     try {
         await database.ref(`messages/${roomId}`).remove();
+        await database.ref(`media/${roomId}`).remove().catch((e) => console.warn('원본 지우기 실패:', e));
         await database.ref(`rooms/${roomId}`).remove();
         alert("대화방이 강제 폐쇄되었습니다.");
         loadAdminRoomsList();

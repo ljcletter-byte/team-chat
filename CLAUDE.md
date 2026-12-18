@@ -100,6 +100,12 @@
 - 1:1 대화와 초대(2026-12-18, 사용자: "세 명이서 대화하다 한 명과 1:1을 하려 해도 안 바뀜"): startDirectChat은 사람이 정확히 두 명(나·상대)인
   isDirect 방만 기존 방으로 씀(예전엔 초대로 세 명이 된 1:1 방도 골라서 그 방이 열렸음). 1:1 방에서 "대화상대 초대"를 하면 카톡처럼
   새 단체방(나·상대·초대한 사람, 이름들 제목)을 만들어 들어가고 1:1 방은 그대로 둠(createGroupFromDirect). 단체방 초대는 예전대로 그 방에 추가.
+- 사진·파일 원본 따로 두기(2026-12-18, 데이터 사용량·요금 예방 — RTDB 무료: 저장 1GB, 내려받기 월 10GB):
+  새 사진·파일의 원본은 media/{방}/{id} = {by, kind:'image'|'file', data, at}(saveMedia). 메시지에는 사진이면 thumb(긴 변 480px JPEG 0.7)·w·h·mediaId,
+  파일이면 fileName·fileSize·mediaId만. 화면·사진 모아보기는 thumb(msgImageSrc), 크게 볼 때·저장·파일 내려받기·전달할 때만 원본을 읽음(loadMedia, mediaCache).
+  예전 메시지의 imageUrl·fileData는 그대로 보임. 메시지·방을 지우면 원본도 지움. 전달은 받는 방에 원본을 새로 저장.
+  안 읽은 수(getUnreadCount)는 orderByChild('timestamp').startAt(읽은 시각+1)로 새 글만 받음 → 규칙의 messages/$roomId ".indexOn": ["timestamp"] 필요
+  (색인이 없으면 Firebase가 방 전체를 받아 걸러서 효과가 없음).
 - 이전 대화 더 보기(2026-12-18): listenMessages가 limitToLast(messageLimit + 1)로 하나 더 받아 "더 있음"(messagesHaveMore)을 앎.
   처음 100개, 맨 위 "이전 대화 더 보기"(#load-older-btn)나 맨 위까지 올리면 100개씩 더(loadOlderMessages, 최대 1000개 MESSAGE_MAX), 보던 자리 유지.
   들어오기 전(myJoinedAt) 메시지만 남았으면 "더 있음"으로 안 침. 아래를 보던 중이면 새 글에 맨 아래로, 예전 글을 보던 중이면 자리 유지.
@@ -178,6 +184,9 @@
   invites/{코드} 하나는 누구나 읽기(가입 화면용), 새 가입은 사용 안 된 초대 코드 + 그 코드의 그룹 + role member + 'admin' 없는 아이디일 때만.
   관리자 = role 'admin' 또는 아이디에 'admin' 포함(기존 계정 때문). 규칙에 없는 곳(admin_meta·friends·user_rooms·kakao_style 등)은 모두 막힘.
   프로필(2026-12-05 추가): users/{아이디}/photo·status는 본인만, photo는 data:image/jpeg;base64,로 시작·15만 글자 미만, status는 60자 이하.
+  원본(2026-12-18 추가, 사용자 재게시 필요): media/{방}은 messages와 같은 읽기 규칙, media/{방}/{id}는 그 방 사람이 자기 이름(by)으로 새로만
+  (kind image|file, data는 data:로 시작·300만 글자 미만, at 숫자), 지우기는 올린 사람·관리자. media/{방} 통째 지우기는 관리자·방 만든 사람(또는 방이 없을 때).
+  messages/$roomId에 ".indexOn": ["timestamp"].
   이름(2026-12-18 추가, 사용자 재게시 필요): users/{아이디}/name은 본인(또는 관리자)만, 글자 1~20자.
   예약·기기 토큰(2026-12-18 추가, 사용자 재게시 필요): scheduled/{아이디}는 본인만 읽기·쓰기(그 방 사람일 때만, 글 1~1000자,
   sendAt은 지금~1년 안, createdAt 숫자). users/{아이디}/fcmTokens/{토큰}은 본인만, true 또는 지우기. rooms/{방}/mutedBy는 기존 방 사람 쓰기 규칙 안.
@@ -213,6 +222,7 @@
   체크리스트 카드는 type:'checklist' + listId·title.
   스티커는 type:'sticker' + sticker(코드). 공감은 메시지 아래 reactions/{아이디}. 투표는 type:'poll' + question·options·closed·votes/{아이디}.
 - memos/{아이디}/{메모ID}: text, createdAt, updatedAt, pinned (나만 보는 메모).
+- media/{방}/{id}: by, kind('image'|'file'), data(원본 data URL), at — 2026-12-18 이후 보낸 사진·파일의 원본.
 - scheduled/{아이디}/{id}: roomId, text, sendAt, createdAt (예약 메시지, 보내면 서버 기능이 지움).
 - users/{아이디}/fcmTokens/{토큰}: true (기기별 푸시 토큰), rooms/{방}/mutedBy/{아이디}: true (알림 끔).
 - invites/{코드}: code, groupId, createdBy, createdAt, isUsed, usedBy.
@@ -313,3 +323,4 @@
 - 2026-12-18 방 이름 표시 정리(1:1 방에 사람이 늘었거나 관리자 보기면 이름들, 상대의 지금 이름), 방 이름 바꾸기(나에게만·모두에게). 시험 516개.
 - 2026-12-18 내 이름 바꾸기(프로필 편집, 관리자 대신 바꾸기, 예전 메시지도 지금 이름으로, 규칙 추가 — 사용자 재게시 필요). 시험 527개.
 - 2026-12-18 세 명이 된 예전 1:1 방이 있어도 1:1 대화는 두 사람만의 방으로, 1:1 방에서 초대하면 새 단체방. 시험 535개.
+- 2026-12-18 사진·파일 원본을 따로 저장(메시지엔 작은 미리보기만, 크게 볼 때만 원본), 안 읽은 수는 새 글만 읽기, 규칙 추가(사용자 재게시 필요). 시험 549개.

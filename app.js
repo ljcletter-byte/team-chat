@@ -1633,6 +1633,19 @@ function isSelfRoom(roomId) {
     const it = roomListCache.find(r => r.roomId === roomId);
     return !!(it && it.room.isSelf === true);
 }
+// 대화 목록 미리보기 앞의 보낸 사람("엄마: …"): 단체방에서만, 마지막 글을 사람이 보냈을 때만(lastSenderAt === lastTimestamp)
+function lastSenderFields(ts) {
+    return currentUser ? { lastSenderId: currentUser.id, lastSenderAt: ts } : {};
+}
+function previewSenderPrefix(room) {
+    if (!room || room.isSelf === true || !room.lastSenderId || room.lastSenderAt !== room.lastTimestamp || room.lastSenderId === 'system') return '';
+    const ids = room.members ? Object.keys(room.members).filter(k => room.members[k]) : [];
+    if (room.isDirect && ids.length <= 2) return '';
+    if (currentUser && room.lastSenderId === currentUser.id) return '나: ';
+    const fallback = room.membersInfo && typeof room.membersInfo[room.lastSenderId] === 'string' ? room.membersInfo[room.lastSenderId] : '';
+    const name = displayNameOf(room.lastSenderId, fallback);
+    return name ? `${name}: ` : '';
+}
 function roomPreview(roomId, text) {
     return isSelfRoom(roomId) ? SELF_PREVIEW : text;
 }
@@ -2609,7 +2622,7 @@ async function sendSticker(code) {
             sticker: code,
             timestamp: now
         });
-        await database.ref(`rooms/${roomId}`).update({ lastMessage: `${stickerChar(code)} 스티커`, lastTimestamp: now });
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: `${stickerChar(code)} 스티커`, lastTimestamp: now, ...lastSenderFields(now) });
     } catch (e) {
         console.error('스티커 보내기 실패:', e);
         alert('스티커를 보내지 못했습니다.');
@@ -2829,7 +2842,7 @@ async function createPoll() {
             closed: false,
             timestamp: now
         });
-        await database.ref(`rooms/${roomId}`).update({ lastMessage: roomPreview(roomId, `📊 투표: ${question}`), lastTimestamp: now });
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: roomPreview(roomId, `📊 투표: ${question}`), lastTimestamp: now, ...lastSenderFields(now) });
         closePollCreator();
     } catch (e) {
         console.error('투표 만들기 실패:', e);
@@ -3201,7 +3214,7 @@ async function createChecklist() {
         justCreatedChecklist = { id: ref.key, at: now };
         await ref.set({ title, createdBy: currentUser.id, createdByName: currentUser.name, createdAt: now });
         await database.ref(`messages/${roomId}`).push({ senderId: currentUser.id, senderName: currentUser.name, type: 'checklist', listId: ref.key, title, timestamp: now });
-        await database.ref(`rooms/${roomId}`).update({ lastMessage: roomPreview(roomId, `📋 체크리스트: ${title}`), lastTimestamp: now });
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: roomPreview(roomId, `📋 체크리스트: ${title}`), lastTimestamp: now, ...lastSenderFields(now) });
         openChecklistId = ref.key;
         renderChecklistModal();
         setTimeout(() => document.getElementById('cl-new-item')?.focus(), 300);
@@ -3539,7 +3552,7 @@ async function forwardMessage(msgId, targetRoomId, targetName) {
             Object.assign(out, { type: 'sticker', sticker: msg.sticker }); last = '😊 스티커를 보냈습니다.';
         } else return;
         await database.ref(`messages/${targetRoomId}`).push(out);
-        await database.ref(`rooms/${targetRoomId}`).update({ lastMessage: roomPreview(targetRoomId, last), lastTimestamp: now });
+        await database.ref(`rooms/${targetRoomId}`).update({ lastMessage: roomPreview(targetRoomId, last), lastTimestamp: now, ...lastSenderFields(now) });
         showToast(`'${targetName}'에 전달했어요.`);
     } catch (e) {
         console.error('전달 실패:', e);
@@ -3732,7 +3745,7 @@ async function sendTextMessage() {
         if (mentionInfo.all) msgPayload.mentionAll = true;
 
         await database.ref(`messages/${currentRoomId}`).push(msgPayload);
-        await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: roomPreview(currentRoomId, text), lastTimestamp: now });
+        await database.ref(`rooms/${currentRoomId}`).update({ lastMessage: roomPreview(currentRoomId, text), lastTimestamp: now, ...lastSenderFields(now) });
 
         input.value = '';
         hideMentionSuggest();
@@ -3837,7 +3850,7 @@ async function sendLocationMessage() {
         };
         if (!validLatLng(payload)) return alert("위치를 찾지 못했습니다.");
         await database.ref(`messages/${roomId}`).push(payload);
-        await database.ref(`rooms/${roomId}`).update({ lastMessage: "📍 위치를 보냈습니다.", lastTimestamp: now });
+        await database.ref(`rooms/${roomId}`).update({ lastMessage: "📍 위치를 보냈습니다.", lastTimestamp: now, ...lastSenderFields(now) });
     } catch (err) {
         console.error("위치 보내기 실패:", err);
         alert("위치를 보내지 못했습니다. 잠시 후 다시 시도해 주세요.");
@@ -3972,7 +3985,7 @@ async function sendImageMessage(fileInput) {
         if (sent > 0) {
             await database.ref(`rooms/${roomId}`).update({
                 lastMessage: sent > 1 ? `📷 사진 ${sent}장을 보냈습니다.` : "📷 사진을 보냈습니다.",
-                lastTimestamp: lastTs
+                lastTimestamp: lastTs, ...lastSenderFields(lastTs)
             });
         }
         if (failed > 0) alert(`사진 ${failed}장은 보내지 못했습니다. (너무 크거나 열 수 없는 파일)`);
@@ -4085,7 +4098,7 @@ async function sendFileMessage(fileInput) {
         if (sent) {
             await database.ref(`rooms/${roomId}`).update({
                 lastMessage: roomPreview(roomId, sent > 1 ? `📎 파일 ${sent}개를 보냈습니다.` : `📎 ${lastName}`),
-                lastTimestamp: lastTs
+                lastTimestamp: lastTs, ...lastSenderFields(lastTs)
             });
         }
         if (sent < files.length) alert('일부 파일을 보내지 못했습니다.');
@@ -4313,7 +4326,7 @@ function renderRoomList() {
                         <span class="room-time">${escapeHtml(formatListTime(room.lastTimestamp))}</span>
                     </div>
                     <div class="room-bottom">
-                        <span class="room-preview">${(() => { const ev = upcomingEvents(room.schedules, 0); return ev.length ? `<span class="room-event">${eventIcon(ev[0].s.title)} 오늘 ${escapeHtml(String(ev[0].s.title || '').slice(0, 30))}</span> ` : ''; })()}${escapeHtml(room.lastMessage || '')}</span>
+                        <span class="room-preview">${(() => { const ev = upcomingEvents(room.schedules, 0); return ev.length ? `<span class="room-event">${eventIcon(ev[0].s.title)} 오늘 ${escapeHtml(String(ev[0].s.title || '').slice(0, 30))}</span> ` : ''; })()}${room.lastMessage ? `<span class="room-preview-sender">${escapeHtml(previewSenderPrefix(room))}</span>` : ''}${escapeHtml(room.lastMessage || '')}</span>
                         ${(unreadCount > 0 && unreadCache[roomId] && unreadCache[roomId].mention) ? '<span class="mention-badge" title="나를 부른 메시지">@</span>' : ''}
                         ${unreadCount > 0 ? `<span class="badge${isMuted ? ' muted' : ''}">${unreadCount > 99 ? '99+' : unreadCount}</span>` : ''}
                     </div>

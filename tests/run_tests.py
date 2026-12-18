@@ -2145,6 +2145,34 @@ def main():
         check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
         ctx.close()
 
+        print("[38] 대화 목록 미리보기에 보낸 사람")
+        db = seed()
+        db["rooms"]["-Room0001"]["lastMessage"] = "예전 글"
+        db["rooms"]["-Room0001"].pop("lastSenderId", None)
+        db["rooms"]["-Room0002"] = {"title": "", "isDirect": True, "createdBy": "tester1", "createdAt": NOW - 9_000_000, "lastMessage": "둘만 글", "lastTimestamp": NOW - 5000,
+                                    "lastSenderId": "tester2", "lastSenderAt": NOW - 5000,
+                                    "members": {"tester1": True, "tester2": True}, "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"},
+                                    "membersJoinedAt": {"tester1": NOW - 9_000_000, "tester2": NOW - 9_000_000}}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1")
+        pv = lambda rid: page.inner_text(f"#room-item-{rid} .room-preview")
+        check("예전 방(보낸 사람 정보 없음)은 글만", pv("-Room0001").strip() == "예전 글", pv("-Room0001"))
+        check("1:1 방은 보낸 사람 없이 글만", pv("-Room0002").strip() == "둘만 글", pv("-Room0002"))
+        enter_room(page); send(page, "내가 보낸 글")
+        r = page.evaluate("__fakeDump()")["rooms"]["-Room0001"]
+        check("보내면 방에 보낸 사람·시각 저장", r.get("lastSenderId") == "tester1" and r.get("lastSenderAt") == r.get("lastTimestamp"))
+        page.wait_for_timeout(300)
+        check("단체방에서 내가 보낸 글은 '나: '", pv("-Room0001").strip() == "나: 내가 보낸 글", pv("-Room0001"))
+        page.evaluate("database.ref('messages/-Room0001').push({senderId: 'tester2', senderName: '가짜아빠', text: '저녁 먹자', timestamp: Date.now()}); database.ref('rooms/-Room0001').update({lastMessage: '저녁 먹자', lastTimestamp: Date.now() + 5, lastSenderId: 'tester2', lastSenderAt: Date.now() + 5})")
+        page.wait_for_timeout(400)
+        nm = page.evaluate("displayNameOf('tester2', '')")
+        check("남이 보낸 글은 '이름: '(지금 이름)", pv("-Room0001").strip() == f"{nm}: 저녁 먹자", pv("-Room0001"))
+        page.evaluate("database.ref('rooms/-Room0001').update({lastMessage: '가짜삼촌님이 나갔습니다.', lastTimestamp: Date.now() + 50})")
+        page.wait_for_timeout(400)
+        check("안내(시스템) 글로 바뀌면 보낸 사람 안 붙음", pv("-Room0001").strip() == "가짜삼촌님이 나갔습니다.", pv("-Room0001"))
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

@@ -75,7 +75,7 @@ exports.sendScheduledMessages = onSchedule({ schedule: 'every 1 minutes', timeZo
       const built = lib.buildScheduledMessage(uid, claimed, user, room, Date.now());
       if (!built) continue;
       await db().ref(`messages/${claimed.roomId}`).push(built.msg);
-      await db().ref(`rooms/${claimed.roomId}`).update({ lastMessage: built.preview, lastTimestamp: built.msg.timestamp });
+      await db().ref(`rooms/${claimed.roomId}`).update({ lastMessage: built.preview, lastTimestamp: built.msg.timestamp, lastSenderId: uid, lastSenderAt: built.msg.timestamp });
     } catch (e) {
       logger.error('예약 메시지 보내기 실패', e);
     }

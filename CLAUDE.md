@@ -110,6 +110,8 @@
   (handleChatInputKey, 한글 조합 중 Enter 무시). autoGrowInput이 최대 5줄까지 높이를 늘리고, 보내면 한 줄로.
 - 답장 인용 이동(2026-12-18): 말풍선 속 .reply-quote(replyTo.id 있을 때)를 누르면 jumpToMessage → 원래 메시지로 스크롤·반짝(.msg-flash).
   안 불러온 예전 메시지면 pendingJumpId를 두고 loadOlderMessages를 거듭(continueJump, 최대 1000개), 못 찾으면 알림(showToast).
+- 목록 미리보기 보낸 사람(2026-12-18): 사람이 보낸 글이면 rooms/{방}에 lastSenderId·lastSenderAt(=lastTimestamp)도 저장(lastSenderFields).
+  목록은 previewSenderPrefix: 단체방에서만, lastSenderAt === lastTimestamp일 때만(안내 글이 오면 자동으로 빠짐) "나: " 또는 "지금 이름: ". 규칙 추가 없음.
 - 이전 대화 더 보기(2026-12-18): listenMessages가 limitToLast(messageLimit + 1)로 하나 더 받아 "더 있음"(messagesHaveMore)을 앎.
   처음 100개, 맨 위 "이전 대화 더 보기"(#load-older-btn)나 맨 위까지 올리면 100개씩 더(loadOlderMessages, 최대 1000개 MESSAGE_MAX), 보던 자리 유지.
   들어오기 전(myJoinedAt) 메시지만 남았으면 "더 있음"으로 안 침. 아래를 보던 중이면 새 글에 맨 아래로, 예전 글을 보던 중이면 자리 유지.
@@ -330,3 +332,4 @@
 - 2026-12-18 사진·파일 원본을 따로 저장(메시지엔 작은 미리보기만, 크게 볼 때만 원본), 안 읽은 수는 새 글만 읽기, 규칙 추가(사용자 재게시 필요). 시험 549개.
 - 2026-12-18 여러 줄 입력(Shift+Enter 줄바꿈, 휴대폰은 Enter 줄바꿈, 5줄까지 늘어남). 시험 554개.
 - 2026-12-18 답장 인용을 누르면 원래 메시지로 이동·반짝(예전 메시지면 더 불러와서 찾기). 시험 559개.
+- 2026-12-18 단체방 대화 목록 미리보기에 보낸 사람("엄마: …", 내 글은 "나: "). 시험 566개.

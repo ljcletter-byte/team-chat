@@ -2005,6 +2005,44 @@ def main():
         check("잠근 뒤: 관리자가 가족 이름 바꾸기(방 이름표도)", dump["users"]["tester3"]["name"] == "할머니" and dump["rooms"]["-Room0001"]["membersInfo"]["tester3"] == "할머니")
         ctx.close()
 
+        print("[34] 세 명 방에서 1:1 대화 · 1:1 방에서 초대")
+        def direct_seed(db):
+            mk = lambda members: {"title": "x", "isDirect": True, "createdBy": "tester1", "createdAt": NOW - 9_000_000, "lastMessage": "글", "lastTimestamp": NOW - 9_000_000,
+                                  "members": {m: True for m in members}, "membersInfo": {m: db["users"][m]["name"] for m in members},
+                                  "membersJoinedAt": {m: NOW - 9_000_000 for m in members}}
+            db["rooms"]["-D2"] = mk(["tester1", "tester2", "tester3"])
+            db["rooms"]["-D3"] = mk(["tester1", "tester3"])
+            for r in ["-D2", "-D3"]: db["messages"][r] = {"-A0001": {"senderId": "system", "senderName": "시스템", "text": "방", "timestamp": NOW - 9_000_000}}
+            return db
+        for mode in ("open", "rules"):
+            label = "기본" if mode == "open" else "잠근 뒤"
+            if mode == "open":
+                db = direct_seed(seed()); acc = None
+            else:
+                db, acc = linked_seed(); db = direct_seed(db)
+            ctx, page = new_page(browser, db, rules=(mode == "rules"), accounts=acc)
+            login(page, "tester1"); page.wait_for_timeout(400)
+            page.evaluate("startDirectChat('tester2', '가짜아빠')"); page.wait_for_timeout(600)
+            rid = page.evaluate("currentRoomId")
+            room = page.evaluate("__fakeDump()")["rooms"].get(rid) or {}
+            check(f"[{label}] 세 명이 된 예전 1:1 방이 있어도 1:1을 누르면 두 사람만의 새 방", rid not in ("-D2", "-Room0001") and room.get("isDirect")
+                  and sorted(room.get("members", {})) == ["tester1", "tester2"] and page.inner_text("#chat-room-title") == "가짜아빠")
+            page.evaluate("backToRoomList()"); page.evaluate("startDirectChat('tester2', '가짜아빠')"); page.wait_for_timeout(500)
+            check(f"[{label}] 다시 누르면 그 1:1 방으로(새로 안 만듦)", page.evaluate("currentRoomId") == rid
+                  and len([r for r in page.evaluate("__fakeDump()")["rooms"].values() if r.get("isDirect") and sorted(r.get("members", {})) == ["tester1", "tester2"]]) == 1)
+            page.evaluate("backToRoomList()"); page.click("#room-item--D3"); page.wait_for_timeout(500)
+            page.evaluate("toggleInviteMemberModal()"); page.wait_for_timeout(400)
+            page.locator(".invite-friend-checkbox[value='tester2']").check()
+            page.evaluate("inviteSelectedFriends()"); page.wait_for_timeout(700)
+            dump = page.evaluate("__fakeDump()")
+            nid = page.evaluate("currentRoomId")
+            nroom = dump["rooms"].get(nid) or {}
+            check(f"[{label}] 1:1 방에서 초대하면 새 단체방(세 명)으로, 1:1 방은 그대로", nid != "-D3" and not nroom.get("isDirect")
+                  and sorted(nroom.get("members", {})) == ["tester1", "tester2", "tester3"] and sorted(dump["rooms"]["-D3"]["members"]) == ["tester1", "tester3"]
+                  and any("새 대화방" in str(m.get("text")) for m in (dump["messages"].get(nid) or {}).values()))
+            check(f"[{label}] 화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+            ctx.close()
+
         # 일반 회원은 관리자 아님
         ctx, page = new_page(browser)
         login(page, "tester1")

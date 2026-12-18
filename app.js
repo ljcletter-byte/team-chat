@@ -1670,7 +1670,10 @@ async function startDirectChat(targetId, targetName) {
         if (snapshot.exists()) {
             snapshot.forEach((child) => {
                 const room = child.val();
-                if (room.isDirect && room.members && room.members[currentUser.id] && room.members[targetId]) {
+                // 진짜 1:1 방만(두 사람만 있는 방). 초대로 3명 이상이 된 예전 1:1 방은 고르지 않음
+                const ids = roomMemberIdList(room);
+                if (room.isDirect && room.isSelf !== true && ids.length === 2 && ids.includes(currentUser.id) && ids.includes(targetId)
+                    && room.members && room.members[currentUser.id] && room.members[targetId]) {
                     existingRoomId = child.key;
                 }
             });
@@ -5001,11 +5004,46 @@ async function loadFriendsToInvite() {
     }
 }
 
+async function createGroupFromDirect(invited) {
+    if (!currentUser || !currentRoomData) return;
+    const now = Date.now();
+    const people = [{ id: currentUser.id, name: currentUser.name }];
+    roomMemberIdList(currentRoomData).forEach((id) => { if (id !== currentUser.id) people.push({ id, name: personName(currentRoomData, id) }); });
+    invited.forEach((p) => { if (!people.some(x => x.id === p.id)) people.push(p); });
+    const members = {}, membersInfo = {}, membersJoinedAt = {};
+    people.forEach((p) => { members[p.id] = true; membersInfo[p.id] = p.name; membersJoinedAt[p.id] = now; });
+    const title = people.map(p => p.name).join(', ').slice(0, ROOM_TITLE_MAX);
+    try {
+        const ref = database.ref('rooms').push();
+        await ref.set({
+            title, createdBy: currentUser.id, creatorName: currentUser.name, createdAt: now,
+            lastMessage: '단체 대화방이 만들어졌습니다.', lastTimestamp: now,
+            members, membersInfo, membersJoinedAt
+        });
+        await database.ref(`messages/${ref.key}`).push({
+            senderId: 'system', senderName: '시스템',
+            text: `📢 [${currentUser.name}]님이 [${invited.map(p => p.name).join(', ')}]님을 초대해 새 대화방을 만들었습니다.`,
+            timestamp: now
+        });
+        toggleInviteMemberModal();
+        showToast('새 단체 대화방을 만들었어요. 1:1 대화방은 그대로 있어요.');
+        enterChatRoom(ref.key, title);
+    } catch (e) {
+        console.error('단체 대화방 만들기 실패:', e);
+        alert('대화방을 만들지 못했습니다.');
+    }
+}
+
 async function inviteSelectedFriends() {
     if (!currentRoomId || !currentUser) return;
 
     const checkedBoxes = document.querySelectorAll('.invite-friend-checkbox:checked');
     if (checkedBoxes.length === 0) return alert("초대할 분을 선택해 주세요.");
+
+    // 1:1 방에서 초대하면 카톡처럼 새 단체방을 만들어 그리로 감(1:1 방은 그대로 남음)
+    if (currentRoomData && currentRoomData.isDirect && currentRoomData.isSelf !== true) {
+        return createGroupFromDirect(Array.from(checkedBoxes).map(b => ({ id: b.value, name: b.getAttribute('data-name') || b.value })));
+    }
 
     try {
         const roomRef = database.ref(`rooms/${currentRoomId}`);

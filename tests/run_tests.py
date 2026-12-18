@@ -867,7 +867,7 @@ def main():
             ctx, page = new_page(browser, db, rules=(mode == "rules"), accounts=acc)
             login(page, "boss")
             page.evaluate("toggleAdminModal()"); page.wait_for_timeout(300)
-            check(f"[{label}] 관리자 회원 목록에 재설정 버튼", page.locator("#admin-tab-users .admin-reset-btn").count() == 4)
+            check(f"[{label}] 관리자 회원 목록에 재설정 버튼", page.locator("#admin-tab-users .admin-reset-btn:not(.admin-rename-btn)").count() == 4 and page.locator("#admin-tab-users .admin-rename-btn").count() == 4)
             code = admin_make_code(page, "tester2", "가짜아빠")
             rec = page.evaluate("__fakeDump()")["resets"].get(code or "", {})
             check(f"[{label}] 관리자가 재설정 코드 만들기", bool(code) and code.startswith("RST-") and rec.get("oldUid") == "uidtester2"
@@ -1955,6 +1955,54 @@ def main():
         ctx, page = new_page(browser, db)
         login(page, "boss"); page.wait_for_timeout(500)
         check("관리자 보기: 남의 1:1 방은 두 사람 이름", page.locator("#room-item--D3 .room-name").inner_text().strip().startswith(("가짜아빠, 가짜동생", "가짜동생, 가짜아빠")))
+        ctx.close()
+
+        print("[33] 내 이름 바꾸기")
+        db = seed()
+        db["rooms"]["-D1"] = {"title": "가짜엄마, 가짜아빠", "isDirect": True, "createdBy": "tester1", "createdAt": NOW - 9_000_000, "lastMessage": "글", "lastTimestamp": NOW - 9_000_000,
+                              "members": {"tester1": True, "tester2": True}, "membersInfo": {"tester1": "가짜엄마", "tester2": "가짜아빠"},
+                              "membersJoinedAt": {"tester1": NOW - 9_000_000, "tester2": NOW - 9_000_000}}
+        db["messages"]["-D1"] = {"-A0001": {"senderId": "tester2", "senderName": "가짜아빠", "text": "1:1 글", "timestamp": NOW - 9_000_000}}
+        ctx, page = new_page(browser, db)
+        login(page, "tester1"); enter_room(page)
+        send(page, "이름 바꾸기 전 글"); page.wait_for_timeout(200)
+        page.evaluate("switchSidebarTab('settings'); openProfileEditor()"); page.wait_for_timeout(200)
+        check("프로필 편집에 이름 칸(지금 이름)", page.input_value("#profile-name-input") == "가짜엄마")
+        page.fill("#profile-name-input", "   "); page.click("#profile-modal .btn-primary"); page.wait_for_timeout(200)
+        check("빈 이름은 저장 안 함", page.is_visible("#profile-modal") and page.evaluate("__fakeDump()")["users"]["tester1"]["name"] == "가짜엄마")
+        page.fill("#profile-name-input", "  <b>엄마</b>  "); page.click("#profile-modal .btn-primary"); page.wait_for_timeout(500)
+        dump = page.evaluate("__fakeDump()")
+        check("이름 저장(앞뒤 빈칸 정리)·내 방들의 이름표도", dump["users"]["tester1"]["name"] == "<b>엄마</b>"
+              and dump["rooms"]["-Room0001"]["membersInfo"]["tester1"] == "<b>엄마</b>" and dump["rooms"]["-D1"]["membersInfo"]["tester1"] == "<b>엄마</b>"
+              and "이름을" in page.inner_text("#wm-toast"))
+        check("설정 내 카드에 새 이름", "<b>엄마</b>" in page.inner_text("#settings-me-card"))
+        ctx.close()
+        ctx, page = new_page(browser, dump)
+        login(page, "tester2"); page.wait_for_timeout(500)
+        check("다른 가족 화면: 1:1 방 이름이 새 이름", page.locator("#room-item--D1 .room-name").inner_text().strip().startswith("<b>엄마</b>"))
+        enter_room(page); page.wait_for_timeout(300)
+        names = page.locator("#msg-box .msg-name").all_inner_texts()
+        check("다른 가족 화면: 예전 메시지도 새 이름으로", "<b>엄마</b>" in names and "가짜엄마" not in names, str(names))
+        page.evaluate("database.ref('users/tester3/name').set('막내')"); page.wait_for_timeout(400)
+        check("화면 오류 없음", not page.__errors, "; ".join(page.__errors))
+        ctx.close()
+
+        db, acc = linked_seed()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "tester1")
+        page.evaluate("switchSidebarTab('settings'); openProfileEditor()"); page.fill("#profile-name-input", "잠근뒤엄마"); page.click("#profile-modal .btn-primary"); page.wait_for_timeout(500)
+        dump = page.evaluate("__fakeDump()")
+        check("잠근 뒤: 내 이름 바꾸기·방 이름표 됨", dump["users"]["tester1"]["name"] == "잠근뒤엄마" and dump["rooms"]["-Room0001"]["membersInfo"]["tester1"] == "잠근뒤엄마"
+              and not page.evaluate("window.__fakeStats.denied"))
+        check("잠근 뒤: 남의 이름은 못 바꿈", attempt(page, "await database.ref('users/tester2/name').set('x')") == "PERMISSION_DENIED")
+        check("잠근 뒤: 너무 긴 이름·빈 이름 거절", attempt(page, "await database.ref('users/tester1/name').set('가'.repeat(21))") == "PERMISSION_DENIED"
+              and attempt(page, "await database.ref('users/tester1/name').set('')") == "PERMISSION_DENIED")
+        ctx.close()
+        ctx, page = new_page(browser, db, rules=True, accounts=acc)
+        login(page, "boss"); page.wait_for_timeout(300)
+        page.evaluate("window.prompt = () => '할머니'; adminRenameUser('tester3', '가짜동생')"); page.wait_for_timeout(600)
+        dump = page.evaluate("__fakeDump()")
+        check("잠근 뒤: 관리자가 가족 이름 바꾸기(방 이름표도)", dump["users"]["tester3"]["name"] == "할머니" and dump["rooms"]["-Room0001"]["membersInfo"]["tester3"] == "할머니")
         ctx.close()
 
         # 일반 회원은 관리자 아님

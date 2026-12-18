@@ -476,6 +476,9 @@
                 <input type="file" id="profile-photo-input" accept="image/*" style="display:none;" onchange="onProfilePhotoPicked(this)">
                 <button id="profile-photo-remove" class="btn btn-secondary btn-sm" onclick="removeProfilePhoto()">사진 지우기</button>
             </div>
+            <div class="pick-label" style="text-align:left">이름 <span class="muted">(가족에게 보이는 이름, 20자까지)</span></div>
+            <input type="text" id="profile-name-input" class="field" maxlength="20" placeholder="이름 (예: 엄마, 김영희)">
+            <div class="pick-label" style="text-align:left">상태 메시지</div>
             <input type="text" id="profile-status-input" class="field" maxlength="60" placeholder="상태 메시지 (예: 오늘은 등산 중 ⛰️)">
             <p class="field-hint" style="text-align:left">가족 목록과 1:1 대화방 위쪽에 보여요. 60자까지.</p>
             <div class="pick-label" style="text-align:left">생일 <span class="muted">(선택 · 태어난 해는 저장하지 않아요)</span></div>

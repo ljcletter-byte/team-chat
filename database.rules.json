@@ -32,6 +32,9 @@
           "$token": {
             ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && (!newData.exists() || newData.val() === true)"
           }
+        },
+        "name": {
+          ".write": "auth != null && root.child('authUsers').child(auth.uid).val() === $userId && root.child('users').child($userId).child('authUid').val() === auth.uid && newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
         }
       }
     },

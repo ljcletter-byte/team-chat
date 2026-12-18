@@ -329,15 +329,24 @@ let usersListenerCb = null;
 
 function startUsersListener() {
     if (usersListenerCb) return;
+    let lastNames = null;
     usersListenerCb = database.ref('users').on('value', (snap) => {
         usersCache = snap.val() || {};
         if (currentUser && usersCache[currentUser.id]) {
             currentUser.photo = usersCache[currentUser.id].photo || null;
             currentUser.status = usersCache[currentUser.id].status || '';
+            if (typeof usersCache[currentUser.id].name === 'string' && usersCache[currentUser.id].name) currentUser.name = usersCache[currentUser.id].name;
         }
         updateAvatarsInDom();
         updateSettingsPanel();
         if (currentRoomId && currentRoomData) renderEventBanner(currentRoomData.schedules);
+        // 누군가 이름을 바꾸면 목록·대화의 이름도 다시 그림
+        const names = JSON.stringify(Object.keys(usersCache).sort().map(k => [k, (usersCache[k] || {}).name || '']));
+        if (lastNames !== null && names !== lastNames) {
+            if (roomListCache.length) renderRoomList();
+            if (currentRoomId) listenMessages(currentRoomId, true);
+        }
+        lastNames = names;
     });
 }
 
@@ -482,6 +491,25 @@ function renderCoverPreview() {
     if (rm) rm.style.display = src ? 'inline-flex' : 'none';
 }
 
+// 👤 이름(users/{아이디}/name, 1~20자). 메시지·목록은 저장된 senderName 대신 지금 이름을 보여 줌
+const NAME_MAX = 20;
+function displayNameOf(uid, fallback) {
+    if (uid && uid !== 'system' && usersCache[uid] && typeof usersCache[uid].name === 'string' && usersCache[uid].name.trim()) return usersCache[uid].name;
+    return String(fallback || '알 수 없음');
+}
+function cleanName(raw) {
+    return String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
+}
+// 내가(또는 관리자가) 이름을 바꾸면 그 사람이 들어간 방의 membersInfo도 함께 고침(1:1 방 제목·예전 화면용)
+async function syncMemberNameInRooms(uid, name, roomsObj) {
+    const updates = {};
+    Object.keys(roomsObj || {}).forEach((rid) => {
+        const r = roomsObj[rid] || {};
+        if ((r.membersInfo && r.membersInfo[uid] !== undefined) || (r.members && r.members[uid])) updates[`rooms/${rid}/membersInfo/${uid}`] = name;
+    });
+    if (Object.keys(updates).length) await database.ref().update(updates);
+}
+
 let pendingProfilePhoto; // undefined = 그대로, null = 지우기, 문자열 = 새 사진
 
 function openProfileEditor() {
@@ -491,6 +519,8 @@ function openProfileEditor() {
     const modal = document.getElementById('profile-modal');
     if (!modal) return;
     document.getElementById('profile-status-input').value = getUserStatus(currentUser.id) || currentUser.status || '';
+    const nameInput = document.getElementById('profile-name-input');
+    if (nameInput) nameInput.value = (usersCache[currentUser.id] && usersCache[currentUser.id].name) || currentUser.name || '';
     fillBirthdaySelects((usersCache[currentUser.id] || {}).birthday);
     renderProfilePreview();
     renderCoverPreview();
@@ -541,8 +571,19 @@ async function saveProfile() {
     if (birthday === undefined) return alert('생일은 월과 일을 모두 골라 주세요. (없는 날짜는 고를 수 없어요)');
     const updates = { status: status || null, birthday: birthday || null };
     if (pendingProfilePhoto !== undefined) updates.photo = pendingProfilePhoto || null;
+    const nameEl = document.getElementById('profile-name-input');
+    const newName = nameEl ? cleanName(nameEl.value) : currentUser.name;
+    if (nameEl && !newName) return alert('이름을 적어 주세요.');
+    const nameChanged = !!nameEl && newName !== currentUser.name;
+    if (nameChanged) updates.name = newName;
     try {
         await database.ref(`users/${currentUser.id}`).update(updates);
+        if (nameChanged) {
+            currentUser.name = newName;
+            const joined = {};
+            roomListCache.forEach((it) => { if (it.isJoined) joined[it.roomId] = it.room; });
+            try { await syncMemberNameInRooms(currentUser.id, newName, joined); } catch (e) { console.warn('방 이름표 갱신 실패:', e); }
+        }
         if (pendingCover !== undefined) {
             await database.ref(`profileCovers/${currentUser.id}`).set(pendingCover || null);
             coverCache[currentUser.id] = pendingCover || '';
@@ -552,10 +593,16 @@ async function saveProfile() {
         const mine = usersCache[currentUser.id] || (usersCache[currentUser.id] = {});
         if (status) mine.status = status; else delete mine.status;
         if (birthday) mine.birthday = birthday; else delete mine.birthday;
+        if (nameChanged) mine.name = newName;
         if (pendingProfilePhoto !== undefined) { if (pendingProfilePhoto) mine.photo = pendingProfilePhoto; else delete mine.photo; }
         updateAvatarsInDom();
         updateSettingsPanel();
         closeProfileEditor();
+        if (nameChanged) {
+            renderRoomList();
+            if (currentRoomId) listenMessages(currentRoomId, true);
+            showToast(`이름을 '${newName}'(으)로 바꿨어요.`);
+        }
     } catch (e) {
         console.error('프로필 저장 실패:', e);
         alert('프로필을 저장하지 못했습니다. 보안 규칙이 최신인지 확인해 주세요.');
@@ -1017,6 +1064,27 @@ async function handlePasswordReset() {
 }
 
 // 관리자: 회원의 비밀번호 재설정 코드 만들기 (24시간, 한 번만)
+async function adminRenameUser(targetUserId, currentName) {
+    if (!checkIsAdmin(currentUser)) return;
+    const input = prompt(`'${currentName}'님의 새 이름 (20자까지)`, currentName || '');
+    if (input === null) return;
+    const name = cleanName(input);
+    if (!name) return alert('이름을 적어 주세요.');
+    if (name === currentName) return;
+    try {
+        await database.ref(`users/${targetUserId}/name`).set(name);
+        const roomsSnap = await database.ref('rooms').once('value');
+        try { await syncMemberNameInRooms(targetUserId, name, roomsSnap.val() || {}); } catch (e) { console.warn('방 이름표 갱신 실패:', e); }
+        if (usersCache[targetUserId]) usersCache[targetUserId].name = name;
+        if (currentUser && targetUserId === currentUser.id) currentUser.name = name;
+        showToast(`이름을 '${name}'(으)로 바꿨어요.`);
+        if (typeof loadAdminUsersList === 'function') loadAdminUsersList();
+    } catch (e) {
+        console.error('이름 바꾸기 실패:', e);
+        alert('이름을 바꾸지 못했습니다.');
+    }
+}
+
 async function adminCreateResetCode(targetUserId, targetUserName) {
     if (!currentUser || !checkIsAdmin(currentUser)) return alert("권한이 없습니다.");
     if (!confirm(`${targetUserName} 님의 비밀번호 재설정 코드를 만들까요?\n코드를 받은 분이 새 비밀번호를 정할 수 있습니다.`)) return;
@@ -1952,7 +2020,7 @@ function listenMessages(roomId, keepLimit) {
         }
         albumMembers.forEach(({ item, src }) => {
             renderedMessages[item.msgId] = {
-                senderName: item.msg.senderName || '알 수 없음', myReaction: null, text: '', imgSrc: src, timestamp: item.msg.timestamp || 0,
+                senderName: displayNameOf(item.msg.senderId, item.msg.senderName), myReaction: null, text: '', imgSrc: src, timestamp: item.msg.timestamp || 0,
                 searchText: '', noticeText: '', pollNotice: '', replyText: '사진', isMe: item.isMe, isDeleted: false, editable: false, forwardable: true
             };
         });
@@ -2046,7 +2114,7 @@ function listenMessages(roomId, keepLimit) {
             }
 
             renderedMessages[msgId] = {
-                senderName: msg.senderName || '알 수 없음',
+                senderName: displayNameOf(msg.senderId, msg.senderName),
                 myReaction: (msg.reactions && currentUser && REACTION_EMOJI[msg.reactions[currentUser.id]]) ? msg.reactions[currentUser.id] : null,
                 text: msg.isDeleted ? '' : (msg.type === 'sticker' ? stickerChar(msg.sticker) : msg.type === 'location' ? locationCopyText(msg) : (msg.text || msg.content || '')),
                 imgSrc: (!msg.isDeleted && isImageMsg && imgSrc) ? imgSrc : '',
@@ -2071,13 +2139,13 @@ function listenMessages(roomId, keepLimit) {
             msgDiv.dataset.msgId = msgId;
             msgDiv.dataset.ts = String(msg.timestamp || 0);
             msgDiv.dataset.senderId = String(msg.senderId || '');
-            msgDiv.dataset.sender = isMe ? '나' : (msg.senderName || '알 수 없음');
+            msgDiv.dataset.sender = isMe ? '나' : displayNameOf(msg.senderId, msg.senderName);
             msgDiv.innerHTML = `
                 ${isMe ? '' : (showAvatar
-                    ? avatarHtml(msg.senderId === 'system' ? '' : msg.senderId, msg.senderName || '알', 'avatar-sm', true)
+                    ? avatarHtml(msg.senderId === 'system' ? '' : msg.senderId, displayNameOf(msg.senderId, msg.senderName || '알'), 'avatar-sm', true)
                     : '<div class="avatar-spacer"></div>')}
                 <div class="msg-col">
-                    ${showName ? `<div class="msg-name">${escapeHtml(msg.senderName || '알 수 없음')}</div>` : ''}
+                    ${showName ? `<div class="msg-name">${escapeHtml(displayNameOf(msg.senderId, msg.senderName))}</div>` : ''}
                     <div class="msg-line">
                         ${contentHtml}
                         <div class="msg-meta">
@@ -4765,6 +4833,7 @@ function loadAdminUsersList() {
                         <option value="friends" ${userGroup === 'friends' ? 'selected' : ''}>🎓 친구</option>
                         <option value="etc" ${userGroup === 'etc' ? 'selected' : ''}>🌐 기타</option>
                     </select>
+                    <button class="admin-reset-btn admin-rename-btn" onclick="adminRenameUser(${jsArg(user.id)}, ${jsArg(user.name)})" title="이름 바꾸기">✏️ 이름</button>
                     <button class="admin-reset-btn" onclick="adminCreateResetCode(${jsArg(user.id)}, ${jsArg(user.name)})" title="비밀번호 재설정 코드 만들기">🔑 비밀번호 재설정</button>
                     ${(isMe || isTargetAdmin)
                         ? '<span class="admin-user-note">본인·관리자</span>'
